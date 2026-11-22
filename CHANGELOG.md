@@ -22,6 +22,9 @@
 
 - **A lingering warning in `urnet-tools top`.** When a provider runs as a systemd user unit and lingering is off for its user, a full width banner says the provider stops at logout and offers the fix. A click on the banner or the `L` key opens a Yes/No dialog that shows the exact command. Yes runs `loginctl enable-linger` as the user first, and `sudo loginctl enable-linger` only after that is refused, with the terminal given back so the password prompt works. The banner goes away only when a recheck says lingering is on.
 
+- **IPv4 versus IPv6 traffic.** The provider counts IPv6 traffic beside the existing billable and total byte counters, receive and send, and IPv4 is the difference, so an IPv4 packet costs nothing extra. IPv6 counters are not persisted and read as zero after a restart.
+- **IPv6 metrics.** `urnet_traffic_v6_bytes_total{kind="billable"|"total",dir="rx"|"tx"}` reports the IPv6 share of traffic across proxies. See docs/Monitoring.md.
+
 - **TLS handshake cancellation metric.** `urnet_tls_handshake_cancel_total` counts TLS handshakes that were cancelled before they completed. The labels are `source` (`parent_lifetime`, `session_retired`, `control_enqueue_rejected`, `epoch_retired` or `unknown`), `role` (`client` or `server`) and `companion` (`true` or `false`). Every cancellation in a wave is counted, so a canary can watch the metric for waves.
 
 - **IPv6 reporting in status and top.** `urnet-tools status` reports IPv6 proxy counts (`IPv6 proxies: <Y> yes, <N> no, <U> unknown[, <NP> not probed]`) and IPv6 UDP relay counts (`IPv6 UDP probes: <Y> yes[, <N> no][, <U> unknown]`). The top proxy popup shows `TCP exit (IPv4) <ip>`, `TCP exit (IPv6) <ip>`, `UDP exit (IPv4) <ip>`, `UDP exit (IPv6) <ip>`, and `IPv6 exit: <status> [(<ip>)]`. The cached TCP and UDP exit addresses show in the local popup. The `urnet_proxy_ipv6_transports` and related metrics report the same. [redeploy]
@@ -1100,7 +1103,6 @@ Fixes the endless retry loop on dead proxies, makes Docker self-update fetch fro
 ### Breaking Changes
 
 - **`urnet-tools` is now a Go binary** (#345): drop-in at the same path; operators on multi-provider boxes must now specify a target (`--unit` / `--user` / `--network` / `--network-id` / `--state-dir`) — the tool refuses to guess.
-
 
 ### Added
 
