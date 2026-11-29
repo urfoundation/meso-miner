@@ -6,7 +6,7 @@ It takes two steps: turn metrics on at each provider, then start the bundle on a
 
 ## Extender discovery metrics
 
-`urnet_extender_discovery_state` is a gauge with one series for each bounded state: `off`, `waiting`, `running`, `feed-only` and `failed`. The active state is 1. `urnet_extender_discovery_peers` counts mesh peers and `urnet_extender_discovery_feed_subscribers` counts feed subscribers. `urnet_extender_carrier_requests_total{carrier=...,outcome=...}` counts served and refused requests for `tcp-443`, `udp-443`, `udp-4053` and `udp-53`. `urnet_extender_carrier_refused_total{carrier=...,stage=...}` splits refused requests by carrier and refusal stage.
+`urnet_extender_discovery_state` is a gauge with one series for each bounded state: `off`, `waiting`, `running`, `feed-only` and `failed`. The active state is 1. `urnet_extender_discovery_peers` counts mesh peers and `urnet_extender_discovery_feed_subscribers` counts feed subscribers. `urnet_gossip_dial_attempts_total` counts mesh dial attempts, and `urnet_gossip_dial_failures_total` counts dial failures. `urnet_extender_carrier_requests_total{carrier=...,outcome=...}` counts served and refused requests for `tcp-443`, `udp-443`, `udp-4053` and `udp-53`. `urnet_extender_carrier_refused_total{carrier=...,stage=...}` splits refused requests by carrier and refusal stage.
 
 ## Before you set anything up: the built-in baseline
 
@@ -373,3 +373,5 @@ An extender host exports one series per carrier (`tcp-443`, `udp-443`, `udp-4053
 | `urnet_extender_carrier_bytes_total` | counter | `carrier`, `direction` | Bytes this extender relayed by carrier. `direction="ingress"` is from clients and `egress` is to clients. These are relayed bytes, not earnings: the network credits contracts |
 | `urnet_extender_carrier_connections` | gauge | `carrier` | Connections this extender is relaying now |
 | `urnet_extender_dns53_state` | gauge | `state` | 1 for the current state of dns port 53 (`bound`, `address_already_in_use`, `permission_denied`, `unknown`, `disabled`, `pending`, `not_requested`) |
+| `urnet_gossip_dial_attempts_total` | counter | - | Outgoing gossip peering calls since the extender role started |
+| `urnet_gossip_dial_failures_total` | counter | `class` | Failed outgoing gossip peering calls by error class (`timeout`, `refused`, `canceled`, `backoff`, `no_addrs`, `gated`, `other`) since the extender role started |
