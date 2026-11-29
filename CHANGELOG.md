@@ -5,10 +5,13 @@
 - Gossip peering skips extender addresses in dial backoff and reports backoff, unavailable addresses and gate denials separately.
 
 ### Added
+- **IPv4 / IPv6 split in the Now panel of `urnet-tools top`.** Page 1 adds `ipv4` and `ipv6` rows with right-aligned shares under `billable`, `total`, `billed` and `moved` when the provider reports IP family counters and the terminal has rows to spare. Rate rows read the snapshot family block and byte rows derive both halves from the same live proxy counter reply. On shorter screens the split rows drop before Resources and Extender.
 
 - **A URnetwork Neon color theme for `urnet-tools top`.** The `m` menu `Theme` row and `--theme neon` select it, and the choice is saved as `theme` in `top.conf`. It uses the brand palette: green `#87FB67` for traffic, pale lime `#EFF7BB` for warnings, coral `#FF6F7A` for errors and packets, and blue `#007ACC` and `#0099FF` for IPv6 and H1+. Each role carries an xterm 256 entry and a base 16 color of its own, so the accents keep their hue on a terminal without truecolor. The default theme and every saved golden are unchanged.
 
 - **Pages in `urnet-tools top`.** Page 1 is the dashboard, page 2 the mirrored transfer chart, page 3 billable traffic by direction, page 4 total traffic by direction, and page 5 the transport mix of the last 60 seconds. Move with `]` or `[`, `PageDown` or `PageUp`, a digit, or a click on the strip. The strip is on by default and `p` hides it or shows it again.
+- **An IPv4 / IPv6 page in `urnet-tools top`.** Page 6 draws billable traffic with IPv4 and IPv6 as two curves per half, upload above the centre line and download below it. IPv4 keeps the green of the other pages and IPv6 uses the URnetwork blue, with the `#` and `+` glyphs in a theme without colour. The legend, the corner averages and the peak labels carry both figures, and a share bar under the box title states the window split, for example `IPv4 78%  IPv6 22%`, or `idle` for a window with no traffic. The page appears only when the provider reports the split. `--demo` now splits its lanes by family too.
+- **Split view on page 6 (IPv4 / IPv6) of `urnet-tools top`.** Press `s` on page 6 to switch between the combined chart and separate charts for IPv4 and IPv6, each with its own title row and independent scale. The two charts stack vertically when the terminal has room, arrange side by side on shorter wide screens, and fall back to the combined view when space is too tight. The choice is session only.
 
 - **Peak rates in the Now panel of `urnet-tools top`.** The panel keeps the highest live, one minute and five minute rate for billable and for total traffic since top started. A one or five minute peak counts only once its window is full, and the cell shows a dash until then. The block is left out when the column has no rows to spare.
 
@@ -22,9 +25,14 @@
 
 - **A lingering warning in `urnet-tools top`.** When a provider runs as a systemd user unit and lingering is off for its user, a full width banner says the provider stops at logout and offers the fix. A click on the banner or the `L` key opens a Yes/No dialog that shows the exact command. Yes runs `loginctl enable-linger` as the user first, and `sudo loginctl enable-linger` only after that is refused, with the terminal given back so the password prompt works. The banner goes away only when a recheck says lingering is on.
 
+- **IPv4 versus IPv6 traffic.** The provider counts IPv6 traffic beside the existing billable and total byte counters, receive and send, and IPv4 is the difference, so an IPv4 packet costs nothing extra. IPv6 counters are not persisted and read as zero after a restart.
+- **IPv6 metrics.** `urnet_traffic_v6_bytes_total{kind="billable"|"total",dir="rx"|"tx"}` reports the IPv6 share of traffic across proxies. See docs/Monitoring.md.
+
 - **TLS handshake cancellation metric.** `urnet_tls_handshake_cancel_total` counts TLS handshakes that were cancelled before they completed. The labels are `source` (`parent_lifetime`, `session_retired`, `control_enqueue_rejected`, `epoch_retired` or `unknown`), `role` (`client` or `server`) and `companion` (`true` or `false`). Every cancellation in a wave is counted, so a canary can watch the metric for waves.
 
 - **IPv6 reporting in status and top.** `urnet-tools status` reports IPv6 proxy counts (`IPv6 proxies: <Y> yes, <N> no, <U> unknown[, <NP> not probed]`) and IPv6 UDP relay counts (`IPv6 UDP probes: <Y> yes[, <N> no][, <U> unknown]`). The top proxy popup shows `TCP exit (IPv4) <ip>`, `TCP exit (IPv6) <ip>`, `UDP exit (IPv4) <ip>`, `UDP exit (IPv6) <ip>`, and `IPv6 exit: <status> [(<ip>)]`. The cached TCP and UDP exit addresses show in the local popup. The `urnet_proxy_ipv6_transports` and related metrics report the same. [redeploy]
+- Extender carrier traffic splits by IP family (IPv4 and IPv6) in extender status, top and metrics.
+- Extender carrier Prometheus metrics include the family label (v4, v6) with bounded cardinality. `urnet_extender_carrier_bytes_total` and `urnet_extender_carrier_connections` gain the `family` label, and their series without it stop. A graph or alert on the old series needs `sum by (carrier, direction)` or `sum by (carrier)`.
 
 - **Proxy IPv6 measurement.** The background UDP sweep measures IPv6 for every online proxy when its own result is due. It opens a SOCKS5 connection to an IPv6 address, and for a proxy that reaches IPv6 it learns the IPv6 TCP exit and checks the IPv6 UDP relay. The result is stored with the UDP result and survives a restart. UDP flows and H3 dials never wait for it. [redeploy]
 
@@ -1100,7 +1108,6 @@ Fixes the endless retry loop on dead proxies, makes Docker self-update fetch fro
 ### Breaking Changes
 
 - **`urnet-tools` is now a Go binary** (#345): drop-in at the same path; operators on multi-provider boxes must now specify a target (`--unit` / `--user` / `--network` / `--network-id` / `--state-dir`) — the tool refuses to guess.
-
 
 ### Added
 
