@@ -32,7 +32,7 @@
 
 - **IPv6 reporting in status and top.** `urnet-tools status` reports IPv6 proxy counts (`IPv6 proxies: <Y> yes, <N> no, <U> unknown[, <NP> not probed]`) and IPv6 UDP relay counts (`IPv6 UDP probes: <Y> yes[, <N> no][, <U> unknown]`). The top proxy popup shows `TCP exit (IPv4) <ip>`, `TCP exit (IPv6) <ip>`, `UDP exit (IPv4) <ip>`, `UDP exit (IPv6) <ip>`, and `IPv6 exit: <status> [(<ip>)]`. The cached TCP and UDP exit addresses show in the local popup. The `urnet_proxy_ipv6_transports` and related metrics report the same. [redeploy]
 - Extender carrier traffic splits by IP family (IPv4 and IPv6) in extender status, top and metrics.
-- Extender carrier Prometheus metrics include the family label (v4, v6) with bounded cardinality.
+- Extender carrier Prometheus metrics include the family label (v4, v6) with bounded cardinality. `urnet_extender_carrier_bytes_total` and `urnet_extender_carrier_connections` gain the `family` label, and their series without it stop. A graph or alert on the old series needs `sum by (carrier, direction)` or `sum by (carrier)`.
 
 - **Proxy IPv6 measurement.** The background UDP sweep measures IPv6 for every online proxy when its own result is due. It opens a SOCKS5 connection to an IPv6 address, and for a proxy that reaches IPv6 it learns the IPv6 TCP exit and checks the IPv6 UDP relay. The result is stored with the UDP result and survives a restart. UDP flows and H3 dials never wait for it. [redeploy]
 
