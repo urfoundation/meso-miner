@@ -19,15 +19,15 @@ meso-miner is the production-oriented fork of the URnetwork provider. The Go mod
 Everything the provider binary does that is not the shared network stack.
 
 - Entry point and runtime: `main.go`, `startup_banner.go`, `control_socket.go`, `control_state.go`, `pending_overrides.go`, `hotswap*.go`, `thrash_watchdog.go`, `liveness_watchdog.go`, `loop_supervisor.go`.
-- Proxy handling: `proxy_url*.go` (URL sources), `proxy_reload.go` (hot reload), `proxy_state.go`, `proxy_id.go`, `proxy_health_log.go`, `proxy_slow_retry.go`, `proxy_probe.go`, `proxy_benchmark.go`, `proxy_grade_*.go`, `proxy_trim*.go`, `proxy_udp_check.go`, `socks5_udp.go`, `ssrf_guard.go`.
+- Proxy handling: `proxy_url*.go` (URL sources), `proxy_reload.go` (hot reload), `proxy_state.go`, `proxy_id.go`, `proxy_health_log.go`, `proxy_slow_retry.go`, `proxy_probe.go`, `proxy_benchmark.go`, `proxy_grade_*.go`, `proxy_trim*.go`, `proxy_udp_check.go`, `proxy_udp_egress.go`, `proxy_ipv6_probe.go`, `proxy_ipv6_stage.go`, `proxy_ipv6_udp.go`, `proxy_dualstack.go`, `proxy_udp_sweep.go`, `proxy_udp_persist.go`, `proxy_udp_identity.go`, `socks5_udp.go`, `ssrf_guard.go`.
 - Login and identity: `auth_rate_limiter.go`, `proxy_admission_gate.go`, `client_jwt_*.go`, `network_refresh.go`, `renewal_watcher.go`, `wallet_*.go`.
 - Transport choices: `family_transport.go` (dual-stack for the direct identity), `h3_*.go` (HTTP/3), `direct.go`.
-- Bittensor and claim commands: `sn*.go`, `claim_*.go`, `bt_*.go`, `fleet*.go`, `hotkey_wallet.go`.
+- Bittensor and claim commands: `sn*.go`, `claim_*.go`, `bt_*.go`, `fleet*.go`, `storage_preparation_unix.go`, `hotkey_wallet.go` (including offline mainnet fleet storage preparation and epoch 8 late-binding reporting).
 - Logging and diagnostics: `tlog.go`, `shmlog_*.go`, `important_log.go`, `audit_ring.go`, `node_snapshot*.go`, `metrics_*.go` (Prometheus), `incident_capture.go`.
 
 ## Operator tool (`cmd/urnet-tools/`, `cmd/urnet-docker/`, `internal/`)
 
-- `internal/urnettools/` holds the operator logic: the command tree (`cobra.go`), provider discovery (`discover*.go`), status summary model (`status_summary.go`, `status_model.go`, `status_brief.go`, `status_json.go`), top dashboard and heatmaps (`top_*.go`), extender events and gossip ring (`extender_events.go`, `gossip_ring.go`), update with checksum verification (`update.go`, `release.go`), extender setup and firewall planning (`extender_setup.go`, `extender_platform.go`, `extender_firewall.go`), start/stop/restart (`lifecycle*.go`, `*_windows_route.go`), uninstall safety (`uninstall_process_guard.go`, `uninstall_unix.go`), capability restoration (`update_extender.go`), proxy commands, session save/load, self-heal, logs and Docker support (`cli_docker.go`, `docker.go`).
+- `internal/urnettools/` holds the operator logic: the command tree (`cobra.go`), provider discovery (`discover*.go`), status summary model (`status_summary.go`, `status_model.go`, `status_brief.go`, `status_json.go`), top dashboard and heatmaps (`top_*.go`, `logo.go`, `transport_shares.go`, including pages, Neon theme, logo, clipboard, keyboard mode and lingering banner), extender events and gossip ring (`extender_events.go`, `gossip_ring.go`), update with checksum verification (`update.go`, `release.go`), extender setup and firewall planning (`extender_setup.go`, `extender_platform.go`, `extender_firewall.go`), start/stop/restart (`lifecycle*.go`, `*_windows_route.go`), uninstall safety (`uninstall_process_guard.go`, `uninstall_unix.go`), capability restoration (`update_extender.go`), proxy commands, session save/load, self-heal, logs and Docker support (`cli_docker.go`, `docker.go`).
 - `internal/tui/` is the terminal drawing kit behind `urnet-tools top`.
 - `internal/brand/` holds the terminal wordmark and icon artwork, with the depth and width rules that pick and render an asset. The logo switches live in `internal/urnettools/logo.go`.
 - `internal/nicstat/` reads cumulative Linux network interface byte counters.
@@ -40,9 +40,9 @@ The Go files in the root directory are the shared engine. By prefix:
 
 | Prefix | What it covers |
 |---|---|
-| `transfer*.go` | Contracts, encryption, routing, queues, retries |
-| `transport*.go`, `http_upgrade*.go`, `message_framer*.go` | Connections to the platform: WebSocket (H1), H1+, QUIC/H3, WebRTC, pluggable tunnel |
-| `net*.go`, `egress*.go`, `control_family*.go` | Dialing, DNS-over-HTTPS, resilient connections, dual-stack |
+| `transfer*.go`, `p2p_source_controls.go` | Contracts, encryption (including `transfer_encrypt_cancellation.go` and post-quantum provide capability), P2P source policy controls, routing, queues, retries |
+| `transport*.go`, `http_upgrade*.go`, `message_framer*.go` | Connections to the platform: WebSocket (H1), H1+, QUIC/H3, WebRTC, `Retry-After` and connection-cap backoff (`transport_retry_after.go`), pluggable tunnel |
+| `net*.go`, `egress*.go`, `control_family*.go` | Dialing, DNS-over-HTTPS (including `net_http_doh_bootstrap.go` plain DNS fallback), resilient connections, dual-stack |
 | `ip*.go` | IP packet relay, NAT, fragments, ICMP, UDP |
 | `ip_security*.go` | Traffic policy, including the CFAA, DMCA and messaging rules |
 | `proxy_*.go` (root) | Proxy scoring and target-family logic shared with the provider |
@@ -61,18 +61,18 @@ Test files sit beside the code they test (`*_test.go`).
 - `extenderrole/`, `gossip/`: extender serving core and its feed layer (see [Extender](/urfoundation/meso-miner/wiki/Extender)).
 - `fingerprint/`: ClientHello capture and diff tooling.
 - `blocker/`: tool that builds the default block lists. `security/`: source list URLs for the IP blocklist.
-- `hotkeywallet/`, `durablesys/`, `durablevolume/`: Bittensor wallet storage and durable-disk support.
+- `hotkeywallet/`, `durablesys/`, `durablevolume/`: Bittensor wallet storage, claim tools and fleet storage durable-disk support. `durablevolume` also exposes `CheckOwnerLocalPreparation`, a read-only owner-local plan preflight check used before applying fleet storage.
 - `emoji/`, `res/`: small assets.
 - `third_party/`: vendored Go packages (Substrate RPC client, Windows named pipes, yamux). Licenses are in `THIRD_PARTY_LICENSES.md`.
 
 ## Install, packaging and deployment
 
-- `scripts/`: installers and uninstallers (`Provider_Install_Linux.sh`, `_Mac.sh`, `_Win32.ps1`, `_FreeBSD.sh`, `_OpenBSD.sh`), the Docker host installer (`install-urnet-docker.sh`), and release helpers (`pre-tag-check.sh`, `compute-meso-tag.sh`).
+- `scripts/`: installers and uninstallers (`Provider_Install_Linux.sh`, `_Mac.sh`, `_Win32.ps1`, `_FreeBSD.sh`, `_OpenBSD.sh`), the Docker host installer (`install-urnet-docker.sh`), logo generation (`generate_terminal_logo.py`) and release helpers (`pre-tag-check.sh`, `compute-meso-tag.sh`).
 - `.github/scripts/`: the CI, installer, release and blocklist sync helpers. See [Blocklist Sync](Blocklist-Sync) for the sync helpers.
 - `Dockerfile` and `docker/scripts/`: the container image. `entrypoint.sh` picks the start script from the `BUILD` setting.
 - `pelican/`: egg for the Pelican game-server panel.
 - `monitoring/`: ready-made Prometheus and Grafana stack. See [Monitoring](/urfoundation/meso-miner/wiki/Monitoring).
-- `.github/workflows/`: workflow definitions for builds, releases, scans and checks. GitHub Actions is enabled in this repository.
+- `.github/workflows/`: workflow definitions for builds, releases, scans, OpenBSD VM tests (`openbsd.yml`) and checks. GitHub Actions is enabled in this repository.
 
 ## Documentation
 
