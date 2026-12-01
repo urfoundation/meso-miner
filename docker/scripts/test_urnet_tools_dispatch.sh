@@ -224,6 +224,10 @@ t "top keeps a leading selector" bash -c 'eq "$(run --unit x top)" "go
 <--unit>
 <x>
 <top>"'
+t "theme value before top keeps top the command" bash -c 'eq "$(run --theme neon top)" "go
+<--theme>
+<neon>
+<top>"'
 t "sn-status keeps a leading selector" bash -c 'eq "$(run --user=urnet sn-status --json)" "go
 <--user=urnet>
 <sn-status>
@@ -276,6 +280,9 @@ t "help with a command word routes to Go" bash -c 'eq "$(run help top)" "go
 t "help after a command word routes to Go" bash -c 'eq "$(run top --help)" "go
 <top>
 <--help>"'
+t "idle-update help matches the container's seconds-based options" bash -c 'eq "$(run idle-update --help)" "Usage: urnet-tools idle-update [--threshold BYTES_PER_SECOND] [--window SECONDS]
+Defaults: --threshold 5120, --window 300
+Both options require non-negative integer values; --window is seconds."'
 t "help as option value keeps update on wrapper" bash -c 'eq "$(run --tag help update)" "wrapper
 <update>
 <--tag>

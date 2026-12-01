@@ -57,7 +57,7 @@ refuse_view_option() {
 # Flags that take the following word as their value.
 takes_value() {
     case "$1" in
-        --unit|--user|--network|--network-id|--state-dir|--pid|--interval|--tag|--threshold|--window)
+        --unit|--user|--network|--network-id|--state-dir|--pid|--interval|--theme|--tag|--threshold|--window)
             return 0
             ;;
     esac
@@ -131,6 +131,15 @@ EOF
     exit 0
 }
 
+container_idle_update_help() {
+    cat <<'EOF'
+Usage: urnet-tools idle-update [--threshold BYTES_PER_SECOND] [--window SECONDS]
+Defaults: --threshold 5120, --window 300
+Both options require non-negative integer values; --window is seconds.
+EOF
+    exit 0
+}
+
 command=""
 subcommand=""
 leading=1        # still before the command word
@@ -155,6 +164,9 @@ for arg in "$@"; do
             # command, and the Go client owns that page.
             if [ "$leading" -eq 1 ]; then
                 container_help
+            fi
+            if [ "$command" = idle-update ]; then
+                container_idle_update_help
             fi
             go_go "$@"
             ;;
