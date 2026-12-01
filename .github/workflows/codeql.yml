@@ -14,6 +14,8 @@ jobs:
     name: Analyze
     runs-on: ubuntu-latest
     if: github.repository == 'urfoundation/meso-miner'
+    env:
+      CODEQL_EXTRACTOR_GO_OPTION_EXTRACT_TESTS: true
 
     strategy:
       fail-fast: false
@@ -24,10 +26,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
+          build-mode: manual
+
+      - name: Build Go projects
+        run: |
+          go build ./...
+          go test -run=^$ ./...
+          for mod in third_party/npipe/go.mod third_party/go-substrate-rpc-client/go.mod; do
+            if [ -f "$mod" ]; then
+              dir=${mod%/go.mod}
+              if [ -n "$(cd "$dir" && go list ./... 2>/dev/null)" ]; then
+                (cd "$dir" && go build ./... && go test -run=^$ ./...)
+              fi
+            fi
+          done
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v3

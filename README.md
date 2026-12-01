@@ -246,10 +246,9 @@ See [Docker Deployment](docs/Docker-Deployment.md) for Docker Compose, email/pas
 > **Docker Management** - Use `urnet-docker` directly on the host (no `docker exec` wrapping needed):
 > - `urnet-docker status`
 > - `urnet-docker proxy add ~/proxies.txt`
->
-> `direct` and `usage` are not available through `urnet-docker`: it forwards them to the image's shell `urnet-tools`, which does not implement them. Use a systemd install for those.
 > - `cat proxies.txt | urnet-docker proxy paste`
 > - `urnet-docker proxy traffic`
+> - `urnet-docker direct status` and `urnet-docker usage` run the Go client inside the image
 
 ---
 
@@ -295,7 +294,7 @@ See [Docker Deployment](docs/Docker-Deployment.md) for Docker Compose, email/pas
 
 ## 📡 Telemetry and monitoring
 
-Traffic numbers are built in: `urnet-tools usage` (billable vs control plane accounting with hour/day/month historical graphs) on systemd installs. The Docker image does not implement `usage`.
+Traffic numbers are built in: `urnet-tools usage` (billable vs control plane accounting with hour/day/month historical graphs) on systemd installs, and `urnet-docker usage` for a container.
 
 Prometheus metrics are built in. `urnet-tools metrics on` turns them on without a
 restart and prints the address to scrape: loopback plus the machine's Tailscale
