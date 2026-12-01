@@ -48,7 +48,7 @@ refuse() {
 # Flags that take the following word as their value.
 takes_value() {
     case "$1" in
-        --unit|--user|--network|--network-id|--state-dir|--interval|--tag|--threshold|--window)
+        --unit|--user|--network|--network-id|--state-dir|--pid|--interval|--tag|--threshold|--window)
             return 0
             ;;
     esac
@@ -58,7 +58,7 @@ takes_value() {
 # Selectors of the host Go client. They have no meaning inside the container.
 host_selector() {
     case "$1" in
-        --unit|--user|--network|--network-id|--state-dir|--interval)
+        --unit|--user|--network|--network-id|--state-dir|--pid|--interval)
             return 0
             ;;
     esac

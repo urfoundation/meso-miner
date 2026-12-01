@@ -198,6 +198,10 @@ t "--force=value before session load is refused" bash -c 'refuses "--force does 
 t "-f=value before session load is refused" bash -c 'refuses "-f does not take a value" -f=false session load f'
 t "--force=true before session load is refused" bash -c 'refuses "--force does not take a value" --force=true session load f'
 t "--unit after proxy clear is refused" bash -c 'refuses "--unit selects a provider on the host" proxy clear --unit other'
+t "--pid before proxy summary is refused" bash -c 'refuses "--pid selects a provider on the host" --pid 123 proxy summary'
+t "--pid=value before proxy summary is refused" bash -c 'refuses "--pid selects a provider on the host" --pid=123 proxy summary'
+t "--pid after status is refused" bash -c 'refuses "--pid selects a provider on the host" status --pid 123'
+t "--pid=value after status is refused" bash -c 'refuses "--pid selects a provider on the host" status --pid=123'
 
 # A Go-only command keeps its arguments in the original order, because cobra
 # accepts the persistent flags before the command word.
@@ -209,6 +213,10 @@ t "sn-status keeps a leading selector" bash -c 'eq "$(run --user=urnet sn-status
 <--user=urnet>
 <sn-status>
 <--json>"'
+t "--pid value before top keeps top the command" bash -c 'eq "$(run --pid 123 top)" "go
+<--pid>
+<123>
+<top>"'
 t "proxy audit keeps a leading selector" bash -c 'eq "$(run --unit c proxy audit status)" "go
 <--unit>
 <c>
