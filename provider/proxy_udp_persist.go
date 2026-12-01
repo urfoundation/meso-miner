@@ -62,7 +62,7 @@ func retainPersistEntry(entry udpPersistEntry, now, scanStart time.Time, scanCom
 	if entry.IPv6.retain(now) {
 		return true
 	}
-	if !scanComplete && !scanStart.IsZero() {
+	if !scanComplete && !scanStart.IsZero() && !scanStart.After(now) && now.Sub(scanStart) < proxyScanMaxWall {
 		if !entry.ScanUDPAt.IsZero() && !entry.ScanUDPAt.Before(scanStart) {
 			return true
 		}
@@ -94,6 +94,10 @@ func (self *proxyUDPCheckStore) enablePersistence(path string, now time.Time) {
 	}
 	self.scanStart = state.ScanStart.Round(0)
 	self.scanComplete = state.ScanComplete
+	if self.scanStart.After(now) || (!self.scanStart.IsZero() && now.Sub(self.scanStart) >= proxyScanMaxWall) {
+		self.scanStart = time.Time{}
+		self.scanComplete = false
+	}
 	if d := state.Direct; d != nil && d.Status >= proxyUDPUnknown && d.Status <= proxyUDPExitMismatch && !d.At.IsZero() && !d.At.After(now) && d.IPv6.valid(now) {
 		if net.ParseIP(d.TCPExit) == nil {
 			d.TCPExit = ""

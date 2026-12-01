@@ -634,6 +634,15 @@ func TestDirectCapabilityUsesNativeSockets(t *testing.T) {
 }
 
 func TestProxyScanCommandDispatch(t *testing.T) {
+	proxyScanControlMu.Lock()
+	previous := lastProxyScanControlAt
+	lastProxyScanControlAt = time.Time{}
+	proxyScanControlMu.Unlock()
+	t.Cleanup(func() {
+		proxyScanControlMu.Lock()
+		lastProxyScanControlAt = previous
+		proxyScanControlMu.Unlock()
+	})
 	withTempHome(t)
 	prevState := globalControlState
 	globalControlState = newControlState()
@@ -1333,7 +1342,7 @@ func TestScanPublishesCompletionsDuringPressurePause(t *testing.T) {
 	}
 	candidates := scanCandidates(time.Now(), time.Time{}, proxyScanStages{UDP: true, IPv6: true}, settings, noScanEntry)
 
-	var highPressure atomic.Bool
+	var pressureCalls int
 	checkStarted := make(chan struct{}, 1)
 	finishCheck := make(chan struct{})
 	waitEntered := make(chan struct{}, 1)
@@ -1344,10 +1353,11 @@ func TestScanPublishesCompletionsDuringPressurePause(t *testing.T) {
 		Workers: 1,
 		MaxWall: 2 * time.Second,
 		Pressure: func() float64 {
-			if highPressure.Load() {
-				return 1.0
+			pressureCalls++
+			if pressureCalls == 1 {
+				return 0
 			}
-			return 0
+			return 1.0
 		},
 		PauseStep:  5 * time.Millisecond,
 		PauseLimit: 20 * time.Millisecond,
@@ -1382,7 +1392,6 @@ func TestScanPublishesCompletionsDuringPressurePause(t *testing.T) {
 	}()
 
 	<-checkStarted
-	highPressure.Store(true)
 	// Wait until the loop has entered the pressure pause wait.
 	select {
 	case <-waitEntered:

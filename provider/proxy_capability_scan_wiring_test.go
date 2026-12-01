@@ -214,7 +214,7 @@ func TestProxyScanControlLifetimeCancel(t *testing.T) {
 	cancel()
 	waitForScan(t, runner)
 	status := proxyScanState()
-	if status.Running || status.Reason != "deadline" {
-		t.Fatalf("status=%+v, want cancelled scan finished with deadline reason", status)
+	if status.Running || status.Reason != "cancelled" {
+		t.Fatalf("status=%+v, want cancelled scan finished with cancelled reason", status)
 	}
 }

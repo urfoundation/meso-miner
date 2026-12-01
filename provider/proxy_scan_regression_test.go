@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -84,5 +85,72 @@ func TestScanIncompleteIPv6StageIsPartial(t *testing.T) {
 	status := runProxyScanWith(ctx, candidates, time.Now(), proxyScanConfig{Workers: 1, Check: check})
 	if status.Reason != "partial" {
 		t.Fatalf("reason=%q, want partial for unfinished IPv6 stage", status.Reason)
+	}
+}
+
+func TestScanCoordinatorPanicStopsWorkers(t *testing.T) {
+	started := make(chan struct{})
+	exited := make(chan struct{})
+	calls := 0
+	candidate := proxyScanCandidate{settings: &connect.ProxySettings{Network: "tcp", Address: "198.51.100.1:1080"}}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected coordinator panic")
+			}
+		}()
+		runProxyScanWith(context.Background(), []proxyScanCandidate{candidate, candidate}, time.Now(), proxyScanConfig{
+			Workers: 16,
+			Pressure: func() float64 {
+				calls++
+				if calls > 1 {
+					<-started
+					panic("pressure")
+				}
+				return 0
+			},
+			Check: func(ctx context.Context, _ *connect.ProxySettings, _ time.Time) proxyUDPResult {
+				close(started)
+				<-ctx.Done()
+				close(exited)
+				return proxyUDPResult{}
+			},
+		})
+	}()
+	select {
+	case <-exited:
+	default:
+		t.Fatal("worker remained active after coordinator panic")
+	}
+}
+
+func TestScanDiscoveryPanicAndCooldown(t *testing.T) {
+	state, _ := setupProxyScanControlTest(t, nil, nil, nil)
+	clock := withScanControlClock(t, time.Now())
+	scanOnlineSettingsFn = func(time.Time, time.Time) ([]*connect.ProxySettings, error) { panic("discovery") }
+	if started, reason := startProxyScanFromControl(state); started || !strings.Contains(reason, "panicked") {
+		t.Fatalf("discovery: %v %q", started, reason)
+	}
+	*clock = clock.Add(time.Minute - 100*time.Millisecond)
+	if started, reason := startProxyScanFromControl(state); started || reason != "proxy scan cooldown, retry in 1s" {
+		t.Fatalf("cooldown: %v %q", started, reason)
+	}
+}
+
+func TestScanPersistGenerationExpiry(t *testing.T) {
+	now := time.Now()
+	entry := udpPersistEntry{Status: proxyUDPUnknown, ScanUDPAt: now.Add(-time.Minute)}
+	for _, tc := range []struct {
+		name  string
+		start time.Time
+		want  bool
+	}{
+		{"active", now.Add(-time.Hour), true}, {"expired", now.Add(-proxyScanMaxWall), false}, {"future", now.Add(time.Hour), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := retainPersistEntry(entry, now, tc.start, false); got != tc.want {
+				t.Fatalf("retain=%v want %v", got, tc.want)
+			}
+		})
 	}
 }

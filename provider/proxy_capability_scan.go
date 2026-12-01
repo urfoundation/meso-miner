@@ -205,7 +205,11 @@ type proxyScanCompletion struct {
 func runProxyScanWith(ctx context.Context, candidates []proxyScanCandidate, now time.Time, cfg proxyScanConfig) SnapshotProxyScan {
 	status := SnapshotProxyScan{Running: true, Started: now.Round(0), Total: len(candidates)}
 	if ctx.Err() != nil {
-		status.Reason = "cancelled"
+		if errors.Is(ctx.Err(), context.Canceled) {
+			status.Reason = "cancelled"
+		} else {
+			status.Reason = "deadline"
+		}
 		return status
 	}
 	workers := cfg.Workers
@@ -296,6 +300,18 @@ func runProxyScanWith(ctx context.Context, candidates []proxyScanCandidate, now 
 		}()
 	}
 
+	var shutdownOnce sync.Once
+	shutdown := func() {
+		shutdownOnce.Do(func() { cancel(); close(jobs); wg.Wait() })
+	}
+	defer shutdown()
+
+	reasonForStop := func() string {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return "cancelled"
+		}
+		return "deadline"
+	}
 	next, checked := 0, 0
 	incomplete := false
 	durations := make([]time.Duration, 0, len(candidates))
@@ -357,7 +373,7 @@ loop:
 		case err := <-pauseCh:
 			stopPause()
 			if err != nil {
-				status.Reason = "deadline"
+				status.Reason = reasonForStop()
 				break loop
 			}
 		case completion := <-done:
@@ -381,14 +397,12 @@ loop:
 				}
 			}
 		case <-scanCtx.Done():
-			status.Reason = "deadline"
+			status.Reason = reasonForStop()
 			break loop
 		}
 	}
 
-	cancel()
-	close(jobs)
-	wg.Wait()
+	shutdown()
 	close(done)
 	for completion := range done {
 		checked++
@@ -538,7 +552,7 @@ func startProxyScanFromControl(state *controlState) (bool, string) {
 		remaining := proxyScanControlCooldown - now.Sub(lastProxyScanControlAt)
 		if remaining > 0 {
 			proxyScanControlMu.Unlock()
-			return false, fmt.Sprintf("proxy scan cooldown, retry in %s", remaining.Round(time.Second))
+			return false, fmt.Sprintf("proxy scan cooldown, retry in %s", max(time.Second, remaining.Round(time.Second)))
 		}
 	}
 	lastProxyScanControlAt = now
@@ -551,9 +565,8 @@ func startProxyScanFromControl(state *controlState) (bool, string) {
 		}
 	}
 	started, reason := startProxyScan(ctx)
-	if !started {
-		// A disabled switch or a discovery error is not an operator scan:
-		// don't hold the cooldown against the next request.
+	if !started && (reason == "disabled" || reason == "running") {
+		// No discovery ran for these outcomes.
 		proxyScanControlMu.Lock()
 		if lastProxyScanControlAt.Equal(now) {
 			lastProxyScanControlAt = time.Time{}
@@ -636,6 +649,11 @@ func scanOnlineSettingsWithin(ctx context.Context, now time.Time, start time.Tim
 	discover := scanOnlineSettingsFn
 	done := make(chan discovery, 1)
 	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				done <- discovery{err: fmt.Errorf("proxy discovery panicked: %v", recovered)}
+			}
+		}()
 		settings, err := discover(now, start)
 		done <- discovery{settings: settings, err: err}
 	}()
@@ -651,7 +669,7 @@ func scanOnlineSettingsWithin(ctx context.Context, now time.Time, start time.Tim
 	}
 }
 
-// startProxyScan is the control-socket entry point. It never persists a switch
+// startProxyScan starts discovery and the bounded scan. It never persists a switch
 // and returns immediately after launching the bounded scan goroutine.
 func startProxyScan(parent context.Context) (bool, string) {
 	runner := globalProxyScanRunner
