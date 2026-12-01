@@ -43,7 +43,9 @@ jobs:
           for mod in third_party/npipe/go.mod third_party/go-substrate-rpc-client/go.mod; do
             if [ -f "$mod" ]; then
               dir=${mod%/go.mod}
-              (cd "$dir" && go build ./... && go test -run=^$ ./...)
+              if [ -n "$(cd "$dir" && go list ./... 2>/dev/null)" ]; then
+                (cd "$dir" && go build ./... && go test -run=^$ ./...)
+              fi
             fi
           done
 
