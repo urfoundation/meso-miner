@@ -196,6 +196,8 @@ t "--no-logo before idle-update is refused" bash -c 'refuses "--no-logo is not a
 t "--force before session status is refused" bash -c 'refuses "--force is not an option of '"'"'session status'"'"'" --force session status'
 t "--force=value before session load is refused" bash -c 'refuses "--force does not take a value" --force=false session load f'
 t "-f=value before session load is refused" bash -c 'refuses "-f does not take a value" -f=false session load f'
+t "--force= before session load is refused" bash -c 'refuses "--force does not take a value" --force= session load f'
+t "-f= before session load is refused" bash -c 'refuses "-f does not take a value" -f= session load f'
 t "--force=true before session load is refused" bash -c 'refuses "--force does not take a value" --force=true session load f'
 t "--unit after proxy clear is refused" bash -c 'refuses "--unit selects a provider on the host" proxy clear --unit other'
 t "--pid before proxy summary is refused" bash -c 'refuses "--pid selects a provider on the host" --pid 123 proxy summary'

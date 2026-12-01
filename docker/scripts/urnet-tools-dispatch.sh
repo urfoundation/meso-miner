@@ -245,10 +245,12 @@ if [ "$has_leading" -eq 1 ]; then
         left=$((left - 1))
         name="$opt"
         value=""
+        has_equals=0
         case "$opt" in
             *=*)
                 name="${opt%%=*}"
                 value="${opt#*=}"
+                has_equals=1
                 ;;
             *)
                 if takes_value "$opt" && [ "$left" -gt 0 ]; then
@@ -269,7 +271,7 @@ if [ "$has_leading" -eq 1 ]; then
             -f|--force)
                 [ "$command" = session ] && [ "$subcommand" = load ] || \
                     refuse "$name is not an option of '$label' in the container; run 'urnet-tools $label' without it"
-                [ -z "$value" ] || \
+                [ "$has_equals" -eq 0 ] || \
                     refuse "$name does not take a value; run 'urnet-tools $label' with $name"
                 carry_force=1
                 ;;
