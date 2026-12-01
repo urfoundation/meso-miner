@@ -5,7 +5,8 @@
 # implements. Only commands the wrapper never handled are routed to the Go
 # client. This keeps Docker-specific behavior for proxy, auth, logs, status,
 # session, update and the rest while making the Go-only commands available
-# through the standard urnet-tools name.
+# through the standard urnet-tools name. A bare help request prints a menu of
+# the commands this container serves; `help <command>` reaches the Go client.
 #
 # Global flags may precede the command, so the command word is found by
 # skipping flags and their values before choosing a target.
@@ -83,6 +84,50 @@ view_option() {
     return 1
 }
 
+# The commands this container serves. The Go client's menu also lists install,
+# lifecycle and host commands that the wrapper refuses here, so a bare help
+# request answers from this list instead. `help <command>` still reaches the
+# Go client, which owns the per-command pages.
+container_help() {
+    cat <<'EOF'
+urnet-tools in this container
+
+Provider:
+  status                    service status and provider version
+  auth <code>               authenticate the provider
+  choose-network <api> <connect>
+                            set the API and connect endpoints
+  rename <name>             set the dashboard display name
+  usage [graphs]            billable and control traffic
+  sn-status [--json]        Subnet 25 status
+  top                       live full-screen view
+  direct [on|off|status]    direct IP providing
+  show-ip [on|off|status]   public IP on the dashboard label
+  metrics [status|on|off|listen <addr>]
+                            Prometheus endpoint
+  history [limit]           provider command audit trail
+  logs [N]                  recent provider logs
+  version                   provider version
+
+Proxies, sessions and settings:
+  proxy add|paste|clear|remove|refresh|health|traffic|trim|audit|exclude
+  session save|load <file>  move the identity to another host
+  set <key> [<value>|off]   runtime setting
+  fast-auth [on|off|status] auth rate limiter bypass
+  self-heal [on|off|status] automatic proxy self-healing
+  optimize                  kernel and container hints
+
+Updates:
+  update [--tag TAG]        update the provider binary
+  idle-update [--window S]  update in a quiet traffic window
+
+Lifecycle commands run with docker (docker start, docker stop, docker
+restart); a new image carries an update. help <command> prints the Go
+client page for that command.
+EOF
+    exit 0
+}
+
 command=""
 subcommand=""
 leading=1        # still before the command word
@@ -102,6 +147,12 @@ for arg in "$@"; do
     fi
     case "$arg" in
         -h|--help)
+            # Help before the command word is the root help, which answers
+            # from the container menu. After it the flag belongs to the
+            # command, and the Go client owns that page.
+            if [ "$leading" -eq 1 ]; then
+                container_help
+            fi
             go_go "$@"
             ;;
     esac
@@ -157,6 +208,11 @@ case "$command" in
 esac
 
 if [ "$route" = go ]; then
+    # A bare `help` prints the container menu; `help <command>` keeps the Go
+    # client, which owns the per-command pages.
+    if [ "$command" = help ] && [ -z "$subcommand" ]; then
+        container_help
+    fi
     go_go "$@"
 fi
 

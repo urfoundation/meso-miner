@@ -260,10 +260,18 @@ t "argument preservation with glob chars" bash -c 'eq "$(run proxy add "*")" "wr
 <add>
 <*>"'
 
-t "help form routes to Go" bash -c 'eq "$(run --help)" "go
+t "bare help prints the container menu" bash -c 'out=$(run help); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "root --help prints the container menu" bash -c 'out=$(run --help); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "root -h prints the container menu" bash -c 'out=$(run -h); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "container help does not call the Go client" bash -c 'out=$(run help); case "$out" in go*) echo "$out"; exit 1 ;; esac'
+t "container help advertises no command the container refuses" bash -c 'out=$(run help); ! printf "%s\n" "$out" | grep -qE "reinstall|uninstall|self-update"'
+t "container help lists show-ip, history and metrics" bash -c 'out=$(run help); for c in show-ip history metrics; do printf "%s\n" "$out" | grep -q "^  $c" || { echo "missing $c"; exit 1; }; done'
+t "help with a command word routes to Go" bash -c 'eq "$(run help top)" "go
+<help>
+<top>"'
+t "help after a command word routes to Go" bash -c 'eq "$(run top --help)" "go
+<top>
 <--help>"'
-t "positional help command routes to Go" bash -c 'eq "$(run help)" "go
-<help>"'
 t "help as option value keeps update on wrapper" bash -c 'eq "$(run --tag help update)" "wrapper
 <update>
 <--tag>
