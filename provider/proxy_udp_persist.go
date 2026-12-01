@@ -207,13 +207,13 @@ func (self *proxyUDPCheckStore) markPersistenceDirtyLocked(now time.Time) {
 }
 
 // scanGeneration returns the start of the current scan generation and whether
-// it was already complete. A partial generation keeps its marker so another
-// invocation resumes with unchecked identities. A completed generation is
-// replaced by the next call. The caller holds no locks.
+// it was already complete. A recent partial generation keeps its marker so
+// another invocation resumes with unchecked identities. A completed or expired
+// generation is replaced by the next call. The caller holds no locks.
 func (self *proxyUDPCheckStore) scanGeneration(now time.Time) (time.Time, bool) {
 	self.mu.Lock()
 	defer self.mu.Unlock()
-	if self.scanStart.IsZero() || self.scanComplete {
+	if self.scanStart.IsZero() || self.scanComplete || now.Sub(self.scanStart) > proxyScanMaxWall {
 		self.scanStart = now.Round(0)
 		self.scanComplete = false
 		self.markPersistenceDirtyLocked(now)
