@@ -635,6 +635,9 @@ func TestDirectCapabilityUsesNativeSockets(t *testing.T) {
 
 func TestProxyScanCommandDispatch(t *testing.T) {
 	withTempHome(t)
+	prevState := globalControlState
+	globalControlState = newControlState()
+	t.Cleanup(func() { globalControlState = prevState })
 	prevRunner, prevSettings, prevCheck, prevDirect := globalProxyScanRunner, scanOnlineSettingsFn, scanCheckFn, probeDirectFn
 	t.Cleanup(func() {
 		globalProxyScanRunner, scanOnlineSettingsFn, scanCheckFn, probeDirectFn = prevRunner, prevSettings, prevCheck, prevDirect
@@ -697,8 +700,8 @@ func TestSnapshotCarriesScanAndDirect(t *testing.T) {
 	}
 }
 
-// A scan cancelled before the native phase probed nothing, so the measured
-// direct record from an earlier run must survive.
+// A scan cancelled before the native probe measures anything preserves the
+// direct record from an earlier run.
 func TestStartProxyScanKeepsTheDirectRecordWhenItIsCutShort(t *testing.T) {
 	withTempHome(t)
 	prevRunner, prevSettings, prevDirect, prevStore := globalProxyScanRunner, scanOnlineSettingsFn, probeDirectFn, globalProxyUDPCheck
@@ -717,16 +720,20 @@ func TestStartProxyScanKeepsTheDirectRecordWhenItIsCutShort(t *testing.T) {
 	)
 	globalProxyUDPCheck = store
 	scanOnlineSettingsFn = func(time.Time, time.Time) ([]*connect.ProxySettings, error) { return nil, nil }
+	entered := make(chan struct{})
 	probeDirectFn = func(ctx context.Context) (proxyUDPResult, proxyIPv6Result) {
-		// the shape a probe returns when its context ended before it measured
+		close(entered)
+		<-ctx.Done()
 		return proxyUDPResult{Status: proxyUDPUnknown, Err: ctx.Err()}, proxyIPv6Result{}
 	}
 
 	parent, cancel := context.WithCancel(context.Background())
-	cancel()
+	defer cancel()
 	if started, reason := startProxyScan(parent); !started || reason != "started" {
 		t.Fatalf("startProxyScan=(%v, %q)", started, reason)
 	}
+	<-entered
+	cancel()
 	runner.wait()
 	udp, ipv6, ok := store.directResult()
 	if !ok || udp.Status != proxyUDPOK || ipv6.Status != proxyIPv6Yes {
