@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -251,10 +253,21 @@ func runProxyScanWith(ctx context.Context, candidates []proxyScanCandidate, now 
 	jobs := make(chan proxyScanCandidate)
 	done := make(chan proxyScanCompletion, len(candidates))
 	var wg sync.WaitGroup
+	var panicked atomic.Bool
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// A probe panic in a worker would otherwise bring down the
+			// whole provider. Cancel the scan and let the caller finish
+			// with the generation still incomplete.
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					panicked.Store(true)
+					tlog("🔍 [proxy][scan] recovered from check panic: %v\n", recovered)
+					cancel()
+				}
+			}()
 			for candidate := range jobs {
 				if scanCtx.Err() != nil {
 					return
@@ -306,6 +319,14 @@ loop:
 				ch := make(chan error, 1)
 				pauseCh = ch
 				go func() {
+					defer func() {
+						if recovered := recover(); recovered != nil {
+							panicked.Store(true)
+							tlog("🔍 [proxy][scan] recovered from pause panic: %v\n", recovered)
+							ch <- errors.New("scan pause panicked")
+							cancel()
+						}
+					}()
 					ch <- wait(waitCtx, pauseStep)
 				}()
 			}
@@ -366,7 +387,9 @@ loop:
 	}
 	status.Checked = checked
 	status.Running = false
-	if status.Reason == "" {
+	if panicked.Load() {
+		status.Reason = "panic"
+	} else if status.Reason == "" {
 		if checked >= len(candidates) {
 			status.Reason = "complete"
 		} else {
@@ -475,6 +498,54 @@ func proxyScanState() SnapshotProxyScan {
 	status := globalProxyScanRunner.status
 	status.Running = globalProxyScanRunner.running
 	return status
+}
+
+// proxyScanControlCooldown keeps a local client from starting back-to-back
+// scans and holding the scan slots down. It applies only to control-socket
+// requests; callers of startProxyScan use their own scheduling. The clock is
+// a seam so tests can advance time without sleeping.
+var (
+	proxyScanControlCooldown = time.Minute
+	proxyScanControlNow      = time.Now
+	proxyScanControlMu       sync.Mutex
+	lastProxyScanControlAt   time.Time
+)
+
+// startProxyScanFromControl is the control-socket entry point: it enforces the
+// cooldown and runs the scan under the provider's lifetime context.
+func startProxyScanFromControl(state *controlState) (bool, string) {
+	if proxyScanState().Running {
+		return false, "running"
+	}
+	now := proxyScanControlNow()
+	proxyScanControlMu.Lock()
+	if !lastProxyScanControlAt.IsZero() {
+		remaining := proxyScanControlCooldown - now.Sub(lastProxyScanControlAt)
+		if remaining > 0 {
+			proxyScanControlMu.Unlock()
+			return false, fmt.Sprintf("proxy scan cooldown, retry in %s", remaining.Round(time.Second))
+		}
+	}
+	lastProxyScanControlAt = now
+	proxyScanControlMu.Unlock()
+
+	ctx := context.Background()
+	if state != nil {
+		if lifetime := state.lifetimeContext(); lifetime != nil {
+			ctx = lifetime
+		}
+	}
+	started, reason := startProxyScan(ctx)
+	if !started {
+		// A disabled switch or a discovery error is not an operator scan:
+		// don't hold the cooldown against the next request.
+		proxyScanControlMu.Lock()
+		if lastProxyScanControlAt.Equal(now) {
+			lastProxyScanControlAt = time.Time{}
+		}
+		proxyScanControlMu.Unlock()
+	}
+	return started, reason
 }
 
 // scanOnlineSettings collects the trusted paid/file and URL identities that
@@ -598,6 +669,19 @@ func startProxyScan(parent context.Context) (bool, string) {
 
 	go func() {
 		defer cancel()
+		// A panic in the direct probe or in the engine itself must not take
+		// down the provider. Finish the runner with a visible reason and
+		// leave the generation partial so the next scan can resume it.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				tlog("🔍 [proxy][scan] recovered from scan panic: %v\n%s\n", recovered, debug.Stack())
+				runner.mu.Lock()
+				status := runner.status
+				runner.mu.Unlock()
+				status.Reason = "panic"
+				runner.finish(status)
+			}
+		}()
 		budget := proxyScanBudget
 		directLimit := proxyDirectLimit
 		budgetCtx, budgetCancel := context.WithDeadline(ctx, now.Add(budget))
