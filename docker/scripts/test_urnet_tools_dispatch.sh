@@ -203,6 +203,18 @@ t "--pid=value before proxy summary is refused" bash -c 'refuses "--pid selects 
 t "--pid after status is refused" bash -c 'refuses "--pid selects a provider on the host" status --pid 123'
 t "--pid=value after status is refused" bash -c 'refuses "--pid selects a provider on the host" status --pid=123'
 
+# --interval refreshes the Go top view. It is not a provider selector, so a
+# refusal names it as the view option it is.
+t "--interval before status is refused as a view option" bash -c 'refuses "--interval refreshes the Go top view" --interval 5s status'
+t "--interval after status is refused as a view option" bash -c 'refuses "--interval refreshes the Go top view" status --interval 5s'
+t "--interval=value after status is refused as a view option" bash -c 'refuses "--interval refreshes the Go top view" status --interval=5s'
+t "--interval before top keeps the Go route" bash -c 'eq "$(run --interval 500ms top)" "go
+<--interval>
+<500ms>
+<top>"'
+t "--interval refusal names the command without its value" bash -c 'out=$(run status --interval 5s 2>&1) || true; case "$out" in *"urnet-tools status'\'' without it"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "--selector refusal after a flag value names the command alone" bash -c 'out=$(run update --tag v1 --state-dir /tmp 2>&1) || true; case "$out" in *"urnet-tools update'\'' without it"*) exit 0 ;; esac; echo "$out"; exit 1'
+
 # A Go-only command keeps its arguments in the original order, because cobra
 # accepts the persistent flags before the command word.
 t "top keeps a leading selector" bash -c 'eq "$(run --unit x top)" "go

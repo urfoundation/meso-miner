@@ -16,8 +16,10 @@
 # here before the wrapper is called:
 #   - a flag the target operation parses itself is moved after the operation;
 #   - a Go-client provider selector (--unit/--user/--network/--network-id/
-#     --state-dir/--interval) names a provider on the host, which the
+#     --state-dir/--pid) names a provider on the host, which the
 #     single-provider container does not have, so it is refused;
+#   - the Go view option --interval has no effect on a wrapper command, so it
+#     is refused under its own name;
 #   - any other leading flag is refused.
 # A refused flag is never dropped silently: it prints one line and exits 2.
 # A Go-only command keeps its arguments in the original order, because cobra
@@ -45,6 +47,12 @@ refuse() {
     exit 2
 }
 
+# --interval refreshes the Go top view. The wrapper operations do not parse
+# it, so it is refused under its own name rather than as a provider selector.
+refuse_view_option() {
+    refuse "$1 refreshes the Go top view and is not an option of '$2' in the container; run 'urnet-tools $2' without it"
+}
+
 # Flags that take the following word as their value.
 takes_value() {
     case "$1" in
@@ -58,7 +66,17 @@ takes_value() {
 # Selectors of the host Go client. They have no meaning inside the container.
 host_selector() {
     case "$1" in
-        --unit|--user|--network|--network-id|--state-dir|--pid|--interval)
+        --unit|--user|--network|--network-id|--state-dir|--pid)
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+# Options that only configure the Go live views.
+view_option() {
+    case "$1" in
+        --interval)
             return 0
             ;;
     esac
@@ -74,7 +92,12 @@ skip_value=0
 for arg in "$@"; do
     if [ "$skip_value" -eq 1 ]; then
         skip_value=0
-        leading_count=$((leading_count + 1))
+        # Only a word consumed before the command word is part of the
+        # leading prefix. A flag value after the command is dropped from the
+        # label without touching the shift count.
+        if [ "$leading" -eq 1 ]; then
+            leading_count=$((leading_count + 1))
+        fi
         continue
     fi
     case "$arg" in
@@ -103,9 +126,19 @@ for arg in "$@"; do
     if [ -z "$command" ]; then
         command="$arg"
     elif [ -z "$subcommand" ]; then
-        # A flag after the command word is not the subcommand.
+        # A flag after the command word is not the subcommand, and neither is
+        # the value of such a flag.
         case "$arg" in
-            -?*) ;;
+            -?*)
+                case "$arg" in
+                    *=*) ;;
+                    *)
+                        if takes_value "$arg"; then
+                            skip_value=1
+                        fi
+                        ;;
+                esac
+                ;;
             *) subcommand="$arg" ;;
         esac
     fi
@@ -186,6 +219,9 @@ if [ "$has_leading" -eq 1 ]; then
                     refuse "$name is not an option of '$label' in the container; run 'urnet-tools $label' without it"
                 carry_window="$value"
                 ;;
+            --interval)
+                refuse_view_option "$name" "$label"
+                ;;
             *)
                 if host_selector "$name"; then
                     refuse "$name selects a provider on the host and has no meaning in the container; run 'urnet-tools $label' without it"
@@ -235,6 +271,9 @@ for arg in "$@"; do
             esac
             if host_selector "$name"; then
                 refuse "$name selects a provider on the host and has no meaning in the container; run 'urnet-tools $label' without it"
+            fi
+            if view_option "$name"; then
+                refuse_view_option "$name" "$label"
             fi
             ;;
     esac
