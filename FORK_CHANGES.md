@@ -8,8 +8,6 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 
 ---
 
----
-
 ## Proxy capability scan
 
 **Purpose**: Let an operator refresh UDP relay and IPv6 capability across the full proxy pool in one bounded command, instead of waiting for the slow background sweep.
