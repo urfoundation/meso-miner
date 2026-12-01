@@ -124,8 +124,9 @@ Updates:
   idle-update [--window S]  update in a quiet traffic window
 
 Lifecycle commands run with docker (docker start, docker stop, docker
-restart); a new image carries an update. help <command> prints the Go
-client page for that command.
+restart). `update` changes the provider binary in this container; replacing
+the image is a separate operation. help <command> prints the Go client page
+for that command.
 EOF
     exit 0
 }
@@ -213,6 +214,9 @@ if [ "$route" = go ]; then
     # A bare `help` prints the container menu; `help <command>` keeps the Go
     # client, which owns the per-command pages.
     if [ "$command" = help ] && [ -z "$subcommand" ]; then
+        if [ "$has_leading" -eq 1 ]; then
+            refuse "$1 is not an option of 'help' in the container; run 'urnet-tools help' without it"
+        fi
         container_help
     fi
     go_go "$@"
@@ -258,6 +262,8 @@ if [ "$has_leading" -eq 1 ]; then
             --tag)
                 [ "$command" = update ] && [ -n "$value" ] || \
                     refuse "$name is not an option of '$label' in the container; run 'urnet-tools $label' without it"
+                [ -z "$carry_tag" ] || \
+                    refuse "$name is repeated; run 'urnet-tools $label' with one $name"
                 carry_tag="$value"
                 ;;
             -f|--force)
@@ -270,11 +276,15 @@ if [ "$has_leading" -eq 1 ]; then
             --threshold)
                 [ "$command" = idle-update ] && [ -n "$value" ] || \
                     refuse "$name is not an option of '$label' in the container; run 'urnet-tools $label' without it"
+                [ -z "$carry_threshold" ] || \
+                    refuse "$name is repeated; run 'urnet-tools $label' with one $name"
                 carry_threshold="$value"
                 ;;
             --window)
                 [ "$command" = idle-update ] && [ -n "$value" ] || \
                     refuse "$name is not an option of '$label' in the container; run 'urnet-tools $label' without it"
+                [ -z "$carry_window" ] || \
+                    refuse "$name is repeated; run 'urnet-tools $label' with one $name"
                 carry_window="$value"
                 ;;
             --interval)

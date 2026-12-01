@@ -214,6 +214,7 @@ t "--interval before top keeps the Go route" bash -c 'eq "$(run --interval 500ms
 <top>"'
 t "--interval refusal names the command without its value" bash -c 'out=$(run status --interval 5s 2>&1) || true; case "$out" in *"urnet-tools status'\'' without it"*) exit 0 ;; esac; echo "$out"; exit 1'
 t "--selector refusal after a flag value names the command alone" bash -c 'out=$(run update --tag v1 --state-dir /tmp 2>&1) || true; case "$out" in *"urnet-tools update'\'' without it"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "repeated leading --tag is refused" bash -c 'refuses "--tag is repeated" --tag first --tag second update'
 
 # A Go-only command keeps its arguments in the original order, because cobra
 # accepts the persistent flags before the command word.
@@ -261,6 +262,7 @@ t "argument preservation with glob chars" bash -c 'eq "$(run proxy add "*")" "wr
 <*>"'
 
 t "bare help prints the container menu" bash -c 'out=$(run help); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
+t "a leading option before help is refused" bash -c 'refuses "--bogus is not an option of '\''help'\''" --bogus help'
 t "root --help prints the container menu" bash -c 'out=$(run --help); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
 t "root -h prints the container menu" bash -c 'out=$(run -h); case "$out" in "urnet-tools in this container"*) exit 0 ;; esac; echo "$out"; exit 1'
 t "container help does not call the Go client" bash -c 'out=$(run help); case "$out" in go*) echo "$out"; exit 1 ;; esac'
