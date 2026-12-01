@@ -476,8 +476,8 @@ func TestScanDeadlineStopsWithPartialResults(t *testing.T) {
 	if status.Running {
 		t.Fatal("scan still reports running after cancellation")
 	}
-	if status.Reason != "deadline" {
-		t.Fatalf("reason=%q, want deadline", status.Reason)
+	if status.Reason != "cancelled" {
+		t.Fatalf("reason=%q, want cancelled", status.Reason)
 	}
 	if status.Checked != 1 || published.Load() != 1 {
 		t.Fatalf("checked=%d published=%d total=%d, want 1", status.Checked, published.Load(), status.Total)
