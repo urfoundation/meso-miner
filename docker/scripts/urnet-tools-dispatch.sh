@@ -103,14 +103,16 @@ Provider:
   top                       live full-screen view
   direct [on|off|status]    direct IP providing
   show-ip [on|off|status]   public IP on the dashboard label
-  metrics [status|on|off|listen <addr>]
+  metrics [status|on|off|listen <ip:port|auto>]
                             Prometheus endpoint
   history [limit]           provider command audit trail
   logs [N]                  recent provider logs
   version                   provider version
 
 Proxies, sessions and settings:
-  proxy add|paste|clear|remove|refresh|health|traffic|trim|audit|exclude
+  proxy <subcommand>        add, paste, clear, remove, remove-dead,
+                            refresh, health, traffic, trim, audit,
+                            exclude, summary, add-source, remove-source
   session save|load <file>  move the identity to another host
   set <key> [<value>|off]   runtime setting
   fast-auth [on|off|status] auth rate limiter bypass
