@@ -4,7 +4,7 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 
 **Fork Based On**: urnetwork/connect v3.23  
 **Repository**: github.com/urfoundation/meso-miner  
-**Latest published release**: v2026.11.15-1099303070-meso (see [release notes](releases/v2026.11.15-1099303070-meso.md))
+**Latest published release**: v2026.11.20-1103477050-meso (see [release notes](releases/v2026.11.20-1103477050-meso.md))
 
 ---
 
@@ -52,7 +52,7 @@ Sections 1 through 165 are inherited history from `full-bars/urnetwork-3.23-fix`
 
 ---
 
-## 192. Stop the URL proxy source cycle cleanly on shutdown
+## Stop the URL proxy source cycle cleanly on shutdown
 
 **Purpose**: A shutdown that arrives while the provider reads or probes its URL proxy sources must end the cycle quietly. Before, it failed every remaining source, set the resolution status to failed and warned the operator once per source.
 
@@ -98,7 +98,7 @@ InitialContractTransferByteCount: 16 KiB → 2 MiB (fork default)
 - **Old**: 16384 bytes per contract
 - **New**: 2097152 bytes per contract (mib(2)) — fork default
 - **Ratio**: 128x increase
-- Per-profile: lowmem 256 KiB, balanced 256 KiB, performance+ 2 MiB (via `applyTier*` + `applyLowmodeSettings` override chain)
+- Per-profile: auto tier 1 (lowmem) 128 KiB, explicit lowmem and auto tier 2 (balanced) 256 KiB, eco and performance+ 2 MiB (via `applyTier*` + `applyLowmodeSettings` override chain)
 
 **Effect**: Reduces contract renegotiation overhead during traffic ramp-up; faster throughput scaling.
 
@@ -371,7 +371,7 @@ When merging a new upstream version (e.g., v3.24, v4.0):
 
 ### Code Changes
 - [ ] **Logging**: Verify `[net][s]select` is still at debug level; promote to info if needed (net_http.go)
-- [ ] **Contract limit**: Update `InitialContractTransferByteCount` to 256 KiB if reset to 16 KiB (transfer_contract_manager.go)
+- [ ] **Contract limit**: Update `InitialContractTransferByteCount` to 2 MiB (`mib(2)`) if reset to 16 KiB (transfer_contract_manager.go)
 - [ ] **Error logging**: Check for new error paths; apply rate-limiting if spam appears ([t]auth, [contract]oob, [r]drop)
 - [ ] **Docker**: If upstream adds Dockerfile, review and merge; preserve BUILD env var routing and multi-arch build
 - [ ] **Makefile**: Preserve greenteagc, strip flags, version injection
@@ -381,9 +381,9 @@ When merging a new upstream version (e.g., v3.24, v4.0):
 ### Testing
 - [ ] Build for current platform: `go build -ldflags "-X main.Version=dev" -o provider_bin ./provider/main.go`
 - [ ] Build multi-arch Docker: `docker buildx build --platform linux/amd64,linux/arm64 -t test:v<NEW> .`
-- [ ] Run unit tests: `./test.sh`
+- [ ] Run unit tests: `./test.sh`, which runs `-short -race` like CI (`-v` verbose, `-p` profiles)
 - [ ] Smoke test with container: Start container, verify logs show `[net][s]select` at INFO level
-- [ ] Verify contract behavior: Check logs for contract sizes (~256 KiB batches)
+- [ ] Verify contract behavior: Check logs for contract sizes (~2 MiB default batches; 128 KiB / 256 KiB under auto lowmem / explicit lowmem / balanced profiles)
 
 ### Post-Merge
 - [ ] Update version tag: `git tag v3.23.0-fix.<N>`
@@ -405,27 +405,11 @@ These files are fully custom or unlikely to change:
 
 ---
 
-## 15. Dead-Proxy Health Report
-
-**Purpose**: Provide a pure-observability per-heartbeat report of which proxies are dead vs degraded, a record of how many the fix.11 retry pulse recovers, and durable on-disk files so the picture survives RAMLOGS.
-
-**Files Modified**: `connect/proxy_health.go`, `connect/transport.go`, `provider/main.go`, `provider/proxy_health_log.go`, `scripts/Provider_Install_Linux.sh`, `docker/scripts/proxy-health.sh`
-
-**Changes**:
-- `[health][proxies]` lines listing `dead` (never authenticated) and `degraded` (worked before, down now) proxies, plus transition counters.
-- A `[pulse]` marker logs each retry sweep.
-- Persistent state and event logs in `proxy_health.state` and `proxy_health.log` (default `~/.urnetwork`).
-- Access commands: host `urnet-tools proxy health` and Docker `proxy-health`.
-
-**Status**: ✅ Shipped in v3.23.0-fix.16.
-
----
-
 ## Known Upstream Additions to Monitor
 
 These features from upstream should be reviewed before merging to ensure compatibility:
 - **Log spam fixes** (upstream PR#180): Compare with our rate-limiting approach
-- **Contract behavior changes**: If upstream ever increases contract sizes, reconsider our 256 KiB choice
+- **Contract behavior changes**: If upstream ever increases contract sizes, reconsider our 2 MiB default choice
 - **Outage handling** (v3.23.0-fix.9 validates this): Monitor for upstream improvements to outage detection/retry logic
 - **Docker support**: If upstream adds official Docker build, evaluate vs. our custom Dockerfile
 
@@ -488,6 +472,22 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
+## 15. Dead-Proxy Health Report
+
+**Purpose**: Provide a pure-observability per-heartbeat report of which proxies are dead vs degraded, a record of how many the fix.11 retry pulse recovers, and durable on-disk files so the picture survives RAMLOGS.
+
+**Files Modified**: `connect/proxy_health.go`, `connect/transport.go`, `provider/main.go`, `provider/proxy_health_log.go`, `scripts/Provider_Install_Linux.sh`, `docker/scripts/proxy-health.sh`
+
+**Changes**:
+- `[health][proxies]` lines listing `dead` (never authenticated) and `degraded` (worked before, down now) proxies, plus transition counters.
+- A `[pulse]` marker logs each retry sweep.
+- Persistent state and event logs in `proxy_health.state` and `proxy_health.log` (default `~/.urnetwork`).
+- Access commands: host `urnet-tools proxy health` and Docker `proxy-health`.
+
+**Status**: ✅ Shipped in v3.23.0-fix.16.
+
+---
+
 ## 16. Dialer Selection Error Suppression
 
 **Purpose**: Reduce log spam during backend outages. When the backend is unreachable, `[net][s]select:` error logs fire hundreds per second across dialer variants (fragment, direct, reorder, etc.), making log analysis impossible. Rate-limit these errors to one per minute with suppression counts.
@@ -538,7 +538,7 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
-## 19. JWT Smart Refresh (Self-Healing Auth)
+## 18. JWT Smart Refresh (Self-Healing Auth)
 
 **Purpose**: Reduce manual intervention and API load by validating JWT expiry locally and providing a "self-healing" mechanism for entrypoint scripts to refresh tokens automatically.
 
@@ -565,7 +565,7 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
-## 20. Per-Proxy Failure Reason Tracking
+## 19. Per-Proxy Failure Reason Tracking
 
 **Purpose**: Track the reason each proxy fails (auth errors, transport drops, contract failures) via atomic counters on `proxyHealth`, so operators can distinguish recurring auth errors from transient timeouts without grepping logs.
 
@@ -581,7 +581,7 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
-## 21. Graceful Drain on Proxy Removal
+## 20. Graceful Drain on Proxy Removal
 
 **Purpose**: When a proxy is removed via hot-reload, wait for all active sessions (`ProxyBandwidth.Clients`) to finish before tearing down, instead of cancelling the context immediately. Zero billable traffic is interrupted.
 
@@ -599,7 +599,7 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
-## 22. Proxy Benchmarking (Opt-In)
+## 21. Proxy Benchmarking (Opt-In)
 
 **Purpose**: Periodically measure per-proxy latency with staggered, opt-in probes. Two probe types: TCP connect time (raw network RTT to proxy SOCKS5 port) and SOCKS5 CONNECT RTT (end-to-end latency through the proxy to a configurable target).
 
@@ -626,7 +626,7 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 
 ---
 
-## 23. Bandwidth Hub Dashboard
+## 22. Bandwidth Hub Dashboard
 
 **Purpose**: Live fleet monitoring dashboard that aggregates bandwidth reports from all provider nodes. Shows per-node traffic rates (Mbps), billable vs total traffic, per-proxy drilldown with status/age/bytes, sortable columns, and auto-refresh.
 
@@ -654,11 +654,11 @@ If a new upstream version introduces changes to files in the "Modified" list abo
 URNETWORK_REPORT_URL=http://HUB_IP:8080
 ```
 
-**Status**: ✅ Shipped in v3.23.0-fix.19. ⚠️ **Deprecated** — hub removed in v31.3+ (see §164).
+**Status**: ✅ Shipped in v3.23.0-fix.19. ⚠️ **Deprecated** - hub removed in v3.23.0-fix.32.0 (see §165).
 
 ---
 
-## 24. Proxy Startup Pacing & Pace Monitor
+## 23. Proxy Startup Pacing & Pace Monitor
 
 **Purpose**: Prevent thundering-herd WebSocket dials when starting a provider with large proxy lists (500+). A jittered stagger spreads initial connections across a configurable window, and a pace monitor logs warmup progress every 30s until the fleet is up.
 
@@ -689,7 +689,32 @@ Once the `✓ done` line is logged, `paceMonitor` exits. No further `[pace]` out
 
 ---
 
-## 27. Message Pool Race Fix & Orphaned Buffer Leak
+## 24. Zero-Contention Proxy Health Tracking (O(1) Lookup)
+
+**Purpose**: Eliminate CPU spikes and lock contention during mass proxy reconnects and hot-reloads. The provider used to perform an `O(N)` scan across all proxies under a global mutex lock for every bandwidth update or health query.
+
+**Files Modified**: `proxy_health.go`, `provider/proxy_reload.go`, `transport.go`
+
+**Changes**:
+- Replaced the global `O(N)` array scan with an address-based pointer index map (`map[string]*proxyHealth`) inside `proxyHealthRegistry`.
+- `ProxyBandwidthByAddress` and `ProxyHealthByAddress` now perform instant `O(1)` direct memory lookups.
+- Reduced the scope of `proxyHealthMu` to only protect structural changes (adds/removes) rather than read-only bandwidth queries.
+
+**Status**: ✅ Shipped in v3.23.0-fix.21.1.
+
+---
+
+## 25. TLS Session Lock-Ordering Deadlock Fix
+
+**Purpose**: Fix a chronic, silent deadlock that could permanently freeze live nodes and CI tests. The `EncryptionSessionManager` and `peerEncryptionSession` locks were occasionally acquired in inverted order between the idle-reaping background timer and active TLS handshakes.
+
+**Files Modified**: `transfer_encrypt.go`
+
+**Status**: ✅ Shipped in v3.23.0-fix.21.1.
+
+---
+
+## 26. Message Pool Race Fix & Orphaned Buffer Leak
 
 **Purpose**: Close two silent correctness bugs in the memory recycling subsystem found during a scheduled code review.
 
@@ -709,9 +734,9 @@ Once the `✓ done` line is logged, `paceMonitor` exits. No further `[pace]` out
 
 ---
 
-## 28. CI Full Test Suite
+## 27. CI Full Test Suite
 
-**Purpose**: Replace a hand-picked test allowlist with auto-discovery so new tests are never silently skipped and Go's race detector catches concurrency bugs (like the one in §27) automatically.
+**Purpose**: Replace a hand-picked test allowlist with auto-discovery so new tests are never silently skipped and Go's race detector catches concurrency bugs (like the one in §26) automatically.
 
 **Files Modified**: `.github/workflows/build.yml`, `message_pool_test.go`
 
@@ -724,7 +749,7 @@ Once the `✓ done` line is logged, `paceMonitor` exits. No further `[pace]` out
 
 ---
 
-## 29. Hub Report Visibility & Reporter Startup Jitter
+## 28. Hub Report Visibility & Reporter Startup Jitter
 
 **Purpose**: Surface silent hub reporting failures in logs, and prevent thundering-herd on fleet restart.
 
@@ -734,7 +759,7 @@ Once the `✓ done` line is logged, `paceMonitor` exits. No further `[pace]` out
 - `runBandwidthReporter`: non-2xx HTTP responses now log `[report] hub rejected report: <status>` instead of silently moving on.
 - Added random startup jitter (0 to one full interval) before the first report POST. Without this, all providers that restart together (e.g., after a fleet update) post on the same wall-clock boundary, spiking the hub. Mirrors the existing jitter pattern in `proxy_benchmark.go`.
 
-**Status**: ✅ Shipped in v3.23.0-fix.21.2 (PR #80, #82). ⚠️ **Deprecated** — hub removed in v31.3+ (see §164).
+**Status**: ✅ Shipped in v3.23.0-fix.21.2 (PR #80, #82). ⚠️ **Deprecated** - hub removed in v3.23.0-fix.32.0 (see §165).
 
 ---
 
@@ -773,32 +798,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 25. Zero-Contention Proxy Health Tracking (O(1) Lookup)
-
-**Purpose**: Eliminate CPU spikes and lock contention during mass proxy reconnects and hot-reloads. The provider used to perform an `O(N)` scan across all proxies under a global mutex lock for every bandwidth update or health query.
-
-**Files Modified**: `proxy_health.go`, `provider/proxy_reload.go`, `transport.go`
-
-**Changes**:
-- Replaced the global `O(N)` array scan with an address-based pointer index map (`map[string]*proxyHealth`) inside `proxyHealthRegistry`.
-- `ProxyBandwidthByAddress` and `ProxyHealthByAddress` now perform instant `O(1)` direct memory lookups.
-- Reduced the scope of `proxyHealthMu` to only protect structural changes (adds/removes) rather than read-only bandwidth queries.
-
-**Status**: ✅ Shipped in v3.23.0-fix.21.1.
-
----
-
-## 26. TLS Session Lock-Ordering Deadlock Fix
-
-**Purpose**: Fix a chronic, silent deadlock that could permanently freeze live nodes and CI tests. The `EncryptionSessionManager` and `peerEncryptionSession` locks were occasionally acquired in inverted order between the idle-reaping background timer and active TLS handshakes.
-
-**Files Modified**: `transfer_encrypt.go`
-
-**Status**: ✅ Shipped in v3.23.0-fix.21.1.
-
----
-
-## 30. Expanded RAMLOGS & Enhanced Log Triage
+## 29. Expanded RAMLOGS & Enhanced Log Triage
 
 **Purpose**: Provide a larger diagnostic window for high-volume nodes and simplify log extraction for troubleshooting without requiring full journald access.
 
@@ -814,7 +814,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 31. Security: QUIC Handshake Memory Exhaustion Fix
+## 30. Security: QUIC Handshake Memory Exhaustion Fix
 
 **Purpose**: Protect providers against a vulnerability where an unauthenticated remote attacker could cause the provider to allocate excessive memory during the QUIC handshake, potentially leading to an OOM crash.
 
@@ -828,7 +828,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 32. Proactive Periodic JWT Refresh
+## 31. Proactive Periodic JWT Refresh
 
 **Purpose**: Ensure JWT tokens never expire under normal operation by proactively refreshing every 7 days, with a 48-hour expiry fallback as safety net.
 
@@ -846,7 +846,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 33. Proxy URL Sources
+## 32. Proxy URL Sources
 
 **Purpose**: Let the provider track a live, rotating proxy list (e.g. a free SOCKS5 feed) without manual re-downloading, re-importing, or duplicate-checking. Previously the only input was a static `proxy.txt`/`proxy add`.
 
@@ -872,7 +872,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 34. Proxy State File Not Written Until First Reload
+## 33. Proxy State File Not Written Until First Reload
 
 **Purpose**: Fix `urnet-tools proxy refresh` failing with `FATAL [exit 51]: provider does not appear to be running` on a brand-new provider with 0 proxies — the status check read `proxy.state`, which previously wasn't written until the first hot-reload occurred.
 
@@ -886,7 +886,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 35. Hot-Reload Added-Proxy Visibility
+## 34. Hot-Reload Added-Proxy Visibility
 
 **Purpose**: A hot-reload that *adds* proxies (editing `--proxy_file`, or a URL source landing new entries) printed nothing beyond per-removal lines, making it hard to confirm the reload actually picked up new proxies without cross-checking `proxy.state` by hand.
 
@@ -899,7 +899,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 36. 429-Aware Auth Retry Backoff & Global Adaptive Rate Limiter
+## 35. 429-Aware Auth Retry Backoff & Global Adaptive Rate Limiter
 
 **Purpose**: Two related problems surfaced testing the Proxy URL Sources feature against a large, low-quality free proxy list: (1) a rate-limited (429) auth attempt retried on the same flat jitter as an ordinary timeout, so a proxy that got 429'd kept re-hitting the API at the same rate that triggered the 429; (2) even with per-attempt backoff scaled to the 429, hundreds of proxies starting or retrying concurrently still hammer the API in aggregate, since no single proxy's backoff has visibility into how many siblings are doing the same thing at the same time.
 
@@ -917,7 +917,7 @@ All non‑zero exit codes write a `FATAL [exit <code>]: ...` line to both stderr
 
 ---
 
-## 37. v3.23.0-fix.23 — Various Enhancements & Fixes
+## 36. v3.23.0-fix.23 - Various Enhancements & Fixes
 
 ### SOCKS5 Handshake Probe (Was TCP-Only)
 
@@ -929,7 +929,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 38. Bounded Auth Concurrency
+## 37. Bounded Auth Concurrency
 
 **Purpose**: Prevent resource exhaustion when many proxies attempt authentication simultaneously.
 
@@ -943,7 +943,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 39. Contract Logging — No Longer Rate-Limited
+## 38. Contract Logging - No Longer Rate-Limited
 
 **Purpose**: Ensure every contract event is visible in logs for debugging and earnings verification.
 
@@ -957,7 +957,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 40. ControlPingTimeout Enabled (30s Keepalive)
+## 39. ControlPingTimeout Enabled (30s Keepalive)
 
 **Purpose**: Detect silent connection drops to the control plane faster.
 
@@ -971,7 +971,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 41. Stale `proxy.lock` Detection After Crash
+## 40. Stale `proxy.lock` Detection After Crash
 
 **Purpose**: Automatically detect and clean up stale lock files left behind after a provider crash, preventing "another operation in progress" errors on restart.
 
@@ -986,7 +986,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 42. Admission Gate Slot Leak Fixed
+## 41. Admission Gate Slot Leak Fixed
 
 **Purpose**: Close a resource leak where admission gate slots were not released on certain error paths, causing the provider to gradually exhaust its admission budget and reject new connections.
 
@@ -1000,7 +1000,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 43. Raised Default Throughput Ceilings
+## 42. Raised Default Throughput Ceilings
 
 **Purpose**: Remove conservative defaults that artificially capped throughput on medium-to-large nodes. The fork's previous defaults were designed for memory-constrained environments, leaving significant bandwidth unused on production hardware.
 
@@ -1017,7 +1017,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 44. Relaxed Client-Side Auth Rate Limiter
+## 43. Relaxed Client-Side Auth Rate Limiter
 
 **Purpose**: The server-side ConnectionRateLimit already caps auth connections per client IP hash (~200 conns/60s). The client-side limiter at 1 req/s (burst 3) was unnecessarily serializing fleet warmup on top of the server's own limits.
 
@@ -1032,7 +1032,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 45. CPU-Scaled MultiRaceClientCount
+## 44. CPU-Scaled MultiRaceClientCount
 
 **Purpose**: Replace the hardcoded MultiRaceClientCount (2) with a value that scales with available CPU cores. More parallel sends at connection-establishment time means higher chance of winning the first-packet race.
 
@@ -1046,7 +1046,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 46. Dynamic ContractFillFraction Based on RTT
+## 45. Dynamic ContractFillFraction Based on RTT
 
 **Purpose**: Replace the static ContractFillFraction (0.7) with a value that adapts to observed round-trip time. On high-latency links, contract bytes drain faster relative to the API round-trip, so more headroom prevents pipeline stalls. On low-latency links, we can fill closer to capacity.
 
@@ -1062,7 +1062,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 47. Sharded Packet Dispatch
+## 46. Sharded Packet Dispatch
 
 **Purpose**: Replace the single-goroutine packet dispatch loop in LocalUserNat with N shard goroutines (one per CPU, capped at 16). Each shard has its own buffer instances and processes packets independently.
 
@@ -1078,7 +1078,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 48. MultiRaceClientCount to 16 (Unconditional)
+## 47. MultiRaceClientCount to 16 (Unconditional)
 
 **Purpose**: The CPU-based tier system (10-14-16) was unnecessarily conservative. All race goroutines are I/O-bound (block on network response), so single-core nodes benefit just as much as multicore ones. The runtime actually races `min(16, len(healthyProviders), packetBudget)`, so the value is just a ceiling — no downside to setting it high.
 
@@ -1090,7 +1090,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 49. CI Pipeline Improvements
+## 48. CI Pipeline Improvements
 
 **Purpose**: Faster feedback and less wasted compute during PR checks.
 
@@ -1106,7 +1106,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 50. Per-Minute Earning Windows (Independent Goroutine)
+## 49. Per-Minute Earning Windows (Independent Goroutine)
 
 **Purpose**: Give operators real-time earning visibility without waiting for the ~5-minute health heartbeat. A separate goroutine polls `ProxyHealthSnapshot()` for cumulative billable across all proxies every 60 seconds and emits rolling windows.
 
@@ -1127,7 +1127,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 51. `urnet-tools update -f` Stops, Updates, and Restarts Automatically
+## 50. `urnet-tools update -f` Stops, Updates, and Restarts Automatically
 
 **Purpose**: `urnet-tools update -f`/`--force` previously only swapped the binary on disk and printed "Restart the service when convenient" — the running provider was never touched, so unattended/scripted updates left the old binary running until a human intervened.
 
@@ -1142,7 +1142,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 52. Hub Dashboard Per-Proxy Earning Column
+## 51. Hub Dashboard Per-Proxy Earning Column
 
 **Purpose**: Make it visible at a glance which proxies (and nodes) are actively carrying billable traffic versus sitting up but idle, without digging through provider logs node by node.
 
@@ -1154,11 +1154,11 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 - Rendered in three places: per-proxy detail table (`Yes`/`No` badge), per-node summary row (`X/Y` earning count), and the top fleet summary bar (fleet-wide total)
 - No wire format or SQLite schema change — purely a hub-side computed/rendered signal
 
-**Status**: ✅ Shipped in v3.23.0-fix.24.9 (PR #124). ⚠️ **Deprecated** — hub removed in v31.3+ (see §164).
+**Status**: ✅ Shipped in v3.23.0-fix.24.9 (PR #124). ⚠️ **Deprecated** - hub removed in v3.23.0-fix.32.0 (see §165).
 
 ---
 
-## 53. `[profit]` Heartbeat and `[contract]` Close Utilization Logging
+## 52. `[profit]` Heartbeat and `[contract]` Close Utilization Logging
 
 **Purpose**: The 5-minute `[health]` heartbeat and 1-minute `[earn]` rolling windows are too coarse to answer "is billable traffic moving right now," and `[contract] acquired` only shows a contract was granted, never how much of it actually got used.
 
@@ -1175,7 +1175,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 54. File Proxies Start Before URL-Sourced Proxies on Boot
+## 53. File Proxies Start Before URL-Sourced Proxies on Boot
 
 **Purpose**: Operator-curated paid proxy lists loaded via `--proxy_file` should start authenticating before URL-scraped free proxies. The URL fetcher was racing ahead during startup, causing file-based proxies to queue behind URL proxy probes.
 
@@ -1190,7 +1190,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 55. URL-Sourced Proxy Give-Up Backoff and Eviction
+## 54. URL-Sourced Proxy Give-Up Backoff and Eviction
 
 **Purpose**: Replace the flat 15-minute give-up-to-retry cycle for URL-sourced proxies with an escalating per-address backoff, and permanently evict addresses that prove hopeless after enough cycles. Fix a discovered bug where lifetime failure/give-up counters were silently wiped during the wait window between cycles.
 
@@ -1213,7 +1213,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 ---
 
-## 52. `urnet-tools update` Self-Update Fix
+## 55. `urnet-tools update` Self-Update Fix
 
 **Purpose**: Fix `urnet-tools update` to actually fetch the latest `urnet-tools` script from GitHub when updating, and bundle the script in the provider release tarball for offline-capable installation.
 
@@ -1532,7 +1532,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 
 **Files Modified**: `hub/main.go` (template + static JS/CSS), `hub/node_info.go`
 
-**Status**: ✅ Merged `main` (2026-07-02). PRs #186, #187, #188. ⚠️ **Deprecated** — hub removed in v31.3+ (see §164).
+**Status**: ✅ Merged `main` (2026-07-02). PRs #186, #187, #188. ⚠️ **Deprecated** - hub removed in v3.23.0-fix.32.0 (see §165).
 
 ### 64e. DNS Cache, Dial Timeout, Connecting-State Cleanup (PR #190)
 
@@ -3483,7 +3483,7 @@ Deliberately NOT resetting `everUp`/`downSince` in `RegisterProxy` — that woul
 
 ---
 
-## 165. Hub Removal (v31.4+)
+## 165. Hub Removal (v3.23.0-fix.32.0)
 
 **Purpose**: The standalone bandwidth hub dashboard (`hub/` package) has been deprecated and removed from the codebase. The hub was an optional fleet-aggregation dashboard for multi-node environments, but maintenance burden and limited adoption no longer justify its inclusion.
 
@@ -3492,11 +3492,11 @@ Deliberately NOT resetting `everUp`/`downSince` in `RegisterProxy` — that woul
 - Hub-specific reporting endpoints (`urnet-tools hub set`, `hub link`, `hub unlink`, `hub off`). The generic `report` command (`urnet-tools report set/off/status`) and HTTP POST reporting to any configured `report_url` or `URNETWORK_REPORT_URL` target **are preserved** — `bandwidth_reporter.go` still exists and posts to any configured fleet endpoint.
 - Hub-related CLI commands: `hub init`, `hub link`, `hub unlink`, `hub test`, `hub install`, `hub update`, `hub onboard-cmd`, `hub show-password`, `hub open-port`, `hub set`, `hub off`
 
-**Affects fork sections**: Sections 23 (Bandwidth Hub Dashboard), 29 (Hub Report Visibility & Reporter Startup Jitter), 52 (Hub Dashboard Per-Proxy Earning Column), and 64 (Hub TLS, Live Heartbeat, SSE Dashboard Push) are **archived** — retained for historical accuracy but no longer applicable.
+**Affects fork sections**: Sections 22 (Bandwidth Hub Dashboard), 28 (Hub Report Visibility & Reporter Startup Jitter), 51 (Hub Dashboard Per-Proxy Earning Column), and 64 (Hub TLS, Live Heartbeat, SSE Dashboard Push) are **archived** - retained for historical accuracy but no longer applicable.
 
 **Alternative for fleet visibility**: Use Prometheus metrics (`urnet-tools metrics on`) and the built-in Grafana monitoring bundle for fleet-wide observability. See [Monitoring](docs/Monitoring.md).
 
-**Status**: ✅ Ships with this merge (v31.4+).
+**Status**: ✅ Shipped in v3.23.0-fix.32.0 (removed from meso-miner in commit `32080a8ccf`, first tagged `v2026.8.28-1031544720-meso`).
 
 ## Meso-miner parity work (sections 166 onward)
 
@@ -4032,14 +4032,6 @@ Parity port of the `fragment+segment` dialer from `urfoundation/meso-miner` (PR 
 
 ---
 
-## 192. Unused FP2 Client Window
-
-Removed the unused FP2 client window and peer capability recorder. The removal covers `750ab4483`, `e75acb2be`, `46432e823` and `228670105`.
-
-This also removes exported Go API: the peer capability recorder (`PeerCapabilityRecorder`, `NewPeerCapabilityRecorder`, `ClientSettings.PeerCapabilityRecorder`), `WindowTypeLimited` and the `LimitedWindow*` methods of `RemoteUserNatMultiClient`, the IPv6 and UDP availability methods of `RemoteUserNatMultiClient`, and the address family and capability types and fields (`DestinationStats.IpFamily`, `DestinationStats.Capabilities`, `ProviderCapabilities`, `FindProvidersSelect`, `MultiClientGeneratorWithCapabilities`). A program that imports these no longer builds. Each window still starts with the effective performance profile, as it did before the FP2 port.
-
----
-
 ## 191. Bucketed Host Blocker Format and Security Precedence Test Sync
 
 **Purpose**: Update the host blocker generator and decoder to handle the lossless prefix bucket table format, validate Frogeye host feeds, emit packed tables as single string literals, and align Telegram reflector test expectations with reputation precedence.
@@ -4057,6 +4049,14 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 **How to Identify in New Upstream**: Check `containsHostHash` and `blockerBlockedHostBuckets` in `ip_blocker.go`, `packHostHashes` in `blocker/main.go`, and `TestTelegramCallReflectorRanges` in `ip_security_telegram_test.go`.
 
 **Status**: Released in v2026.11.20-1103477050-meso.
+
+---
+
+## 192. Unused FP2 Client Window
+
+Removed the unused FP2 client window and peer capability recorder. The removal covers `750ab4483`, `e75acb2be`, `46432e823` and `228670105`.
+
+This also removes exported Go API: the peer capability recorder (`PeerCapabilityRecorder`, `NewPeerCapabilityRecorder`, `ClientSettings.PeerCapabilityRecorder`), `WindowTypeLimited` and the `LimitedWindow*` methods of `RemoteUserNatMultiClient`, the IPv6 and UDP availability methods of `RemoteUserNatMultiClient`, and the address family and capability types and fields (`DestinationStats.IpFamily`, `DestinationStats.Capabilities`, `ProviderCapabilities`, `FindProvidersSelect`, `MultiClientGeneratorWithCapabilities`). A program that imports these no longer builds. Each window still starts with the effective performance profile, as it did before the FP2 port.
 
 ---
 
@@ -4347,5 +4347,108 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 **Impact**: A provider that runs as a systemd user unit without lingering now reports it in the installer, status, update, restart and top. The top layout is unchanged while lingering is on. The fix runs only after an operator answers Yes.
 
 **How to Identify in New Upstream**: Search for `installer_linger_summary`, `statusLingerApplicable`, `lifecycleLingerWarning`, `topLingerReading`, `lingerBannerText` and `drainBeforeDisengage`.
+
+**Status**: ✅ On the branch, pending the next tagged release.
+
+---
+
+## 209. Mainnet Fleet Storage Preparation, Epoch 8 Late Binding and Authority Refusals
+
+**Purpose**: Let operators prepare the owner-local durable-volume declaration required by mainnet `provider fleet` writes directly with the provider binary, report the effective epoch for bindings in the epoch 8 late-binding window, and give clear guidance when a mainnet runtime authority document is rejected.
+
+**Files Added**: `provider/fleet_storage_unix.go`, `provider/fleet_storage_other.go`, `provider/fleet_native_preparation_unix.go`, `provider/storage_preparation_unix.go`, `provider/fleet_late_binding_epoch8.go`, `provider/fleet_late_binding_status.go`, `durablevolume/preparation_check_test.go`.
+
+**Files Modified**: `provider/main.go`, `provider/fleet.go`, `provider/fleet_support.go`, `provider/fleet_mainnet_runtime.go`, `provider/fleet_recovery_evm.go`, `durablevolume/preparation.go`, `durablevolume/preparation_other.go`, `durablevolume/preparation_plan_linux.go`.
+
+**Changes**:
+- `provider fleet storage request`, `plan` and `apply` prepare `fleet-mainnet-recovery/`, `fleet-native/` and `fleet-custody/durable-volumes.json` (schema `urnetwork-owner-local-volumes-v2`) offline on Linux (`ext4`, `xfs` or `btrfs`). APFS is unsupported. `request` takes operator assertions, evidence and `--mount_path`. `plan` and `apply` take the exact file path and `sha256:` digest from the preceding step. Each step writes one JSON object to stdout. `request` and `plan` write the next command hint to stderr, and `apply` writes the flags for later fleet writes.
+- Preflight validation checks both member plans, custody paths, former-writer fences (capped at 64 KiB), empty destination roots and admission floors (128 MiB available bytes and 16,384 available inodes) before enrolling either journal. `durablevolume` exposes a read-only owner-local plan check used before apply.
+- `provider fleet bind` and `provider fleet status` report which settlement epoch a binding counts from, including the one-time SN25 mainnet epoch 8 late-binding window (chain 964, blocks 9,600,028 through 9,615,060 for bindings signed with `valid_from_epoch` 9, conditional on no other binding being in force for epoch 8). `status` prints `counts_from_epoch` (with a conditional fallback if the `FleetBound` event cannot be read), and `bind` prints a separate `fleet binding` line after finality.
+- Mainnet runtime authority refusals in `provider/fleet_mainnet_runtime.go` name the specific input to fix and where published authority documents are listed, with the underlying error indented beneath.
+
+**Impact**: Operators on Linux can prepare mainnet fleet storage offline without external tooling, inspect conditional epoch 8 late-binding status, and diagnose authority document mismatches quickly.
+
+**How to Identify in New Upstream**: Search for `fleetStorage`, `fleetEpoch8LateBindingFirstBlock` and `fleetRuntimeAuthorityError`.
+
+**Status**: ✅ Shipped, pending next tagged release.
+
+---
+
+## 210. Post-Quantum Encryption Declaration in Provides
+
+**Purpose**: Let providers declare on the wire whether they serve per-peer post-quantum TLS 1.3 sessions, so the platform records the capability directly instead of inferring it.
+
+**Files Added**: `transfer_contract_manager_post_quantum_test.go`, `transfer_encrypt_post_quantum_test.go`, `transfer_encrypt_pq_certificate_callback_test.go`.
+
+**Files Modified**: `protocol/transfer.proto`, `protocol/transfer.pb.go`, `transfer_contract_manager.go`, `transfer_encrypt.go`.
+
+**Changes**:
+- `protocol/transfer.proto` adds `bool post_quantum_encryption = 2` to `Provide`. Older readers ignore the field, and a provide without it reads as false.
+- `EncryptionSessionManager.ServesPostQuantumEncryption()` reports true only when encryption is enabled, the identity-signed certificate is configured, the TLS version interval allows TLS 1.3, and the receiver offers `X25519MLKEM768`.
+- When the receiver uses the default `crypto/tls` curve list, a loopback handshake probes the active `GODEBUG` setting (such as `tlsmlkem=0`) before claiming support, retrying incomplete probes after 30 seconds. Configurations with TLS certificate callbacks or multiple static certificates withhold the claim.
+- `transfer_contract_manager.go` sets `PostQuantumEncryption` on every provide message sent to the platform.
+
+**Impact**: Clients that require post-quantum sessions can match capable providers reliably.
+
+**How to Identify in New Upstream**: Search for `ServesPostQuantumEncryption` and `post_quantum_encryption`.
+
+**Status**: ✅ Shipped, pending next tagged release.
+
+---
+
+## 211. Dead-Client Sweeper and Destination Yield Hardening
+
+**Purpose**: Prevent false silent-client releases, unbounded yield-table growth and sweeper crashes under heavy transfer load.
+
+**Files Added**: `ip_dead_client_sweeper_test.go`, `transfer_dest_yield_retention_test.go`, `transfer_send_buffer_held_bytes_test.go`.
+
+**Files Modified**: `ip_dead_client.go`, `transfer.go`, `transfer_dest_yield.go`.
+
+**Changes**:
+- `ip_dead_client.go` recovers from panics inside each sweep tick so a single failed sweep cannot stop future releases.
+- Acknowledgement admission and silent-client release coordinate under the destination lock with an epoch check, preventing a sweep from cancelling a sequence that just received an ack.
+- No-ack carrier writes increment write counters without starting a silence timer. Fleet health counts distinct destination IDs across send buffers. Yield records retain destinations based on the newer of last send or last ack, and idle records are pruned at most once a minute per buffer even without a registered provider.
+- Held resend-queue bytes are read directly from the queue total instead of decoding every queued transfer frame under the queue lock.
+
+**Impact**: Active clients are not dropped during ack races, memory stays bounded when no provider is registered, and sweeps cost less CPU under backlog.
+
+**How to Identify in New Upstream**: Search for `ip_dead_client.go` and `transfer_dest_yield.go`.
+
+**Status**: ✅ Shipped, pending next tagged release.
+
+---
+
+## 212. Traffic Family Split, Extender Family Counters and Page 6 IPv4/IPv6 View
+
+**Purpose**: Expose IPv4 versus IPv6 traffic splits, per-family extender relay totals, and the page 6 IPv4/IPv6 view (with `s` split view and page 1 `ipv4`/`ipv6` and `live v4`/`live v6` rows) across snapshots, live traffic replies, Prometheus metrics and `urnet-tools`.
+
+**Files Added**: `ip_family_traffic_test.go`, `proxy_family_test.go`, `internal/urnettools/top_page_family.go`.
+
+**Files Modified**: `proxy_health.go`, `extender/extender.go`, `extender/extender_datagram.go`, `provider/extender_role.go`, `provider/extender_status.go`, `provider/node_snapshot.go`, `provider/metrics_provider.go`, `provider/control_socket.go`, `internal/urnettools/snapshot.go`, `internal/urnettools/extender_status.go`, `internal/urnettools/top_extender.go`, `internal/urnettools/top_pages.go`, `internal/urnettools/top_view.go`.
+
+**Changes**:
+- Proxy and provider accounting tracks IPv6 bytes beside total and billable counters (`urnet_traffic_v6_bytes_total{kind,dir}`), deriving IPv4 as the difference.
+- Extender carrier stats split bytes and connections by IP family (`v4`, `v6`), adding the `family` label to `urnet_extender_carrier_bytes_total` and `urnet_extender_carrier_connections`.
+- `urnet-tools top` adds page 6 (IPv4 / IPv6) with an `s` split view, adds `ipv4`/`ipv6` and `live v4`/`live v6` rows with right-aligned shares to the page 1 Now panel, and keeps every extender carrier total visible when the Extender box is short.
+
+**Impact**: Operators can monitor IPv6 traffic share and per-family extender load directly in Prometheus, `urnet-tools status` and `urnet-tools top`.
+
+**How to Identify in New Upstream**: Search for `urnet_traffic_v6_bytes_total` and `top_page_family.go`.
+
+**Status**: ✅ Shipped, pending next tagged release.
+
+## 213. Proxies Heatmap Palette A and IPv6 Layer on Key h
+
+**Purpose**: Make live proxies stand out from dead proxies by lightness as well as hue across all heatmap styles, and add a session-only IPv6 capability layer with IPv6 UDP status on key `h`.
+
+**Files Modified**: `internal/tui/theme.go`, `internal/urnettools/top_cmd.go`, `internal/urnettools/top_model.go`, `internal/urnettools/top_run.go`, `internal/urnettools/top_view.go`, `internal/urnettools/top_heatmap.go`, `internal/urnettools/top_heatmap_neon.go`, `internal/urnettools/top_heatmap_aurora.go`, `internal/urnettools/top_heatmap_sonar.go`, `internal/urnettools/top_heatmap_locality.go`, `internal/urnettools/top_heatmap_blocks.go`, `internal/urnettools/top_heatmap_timeline.go`, `provider/proxy_udp_check.go`, `provider/proxy_cells.go`, `docs/urnet-tools-go.md`, `CHANGELOG.md`.
+
+**Files Added**: `internal/tui/theme_heatmap_test.go`, `internal/urnettools/top_heatmap_palette_test.go`, `internal/urnettools/top_heatmap_ipv6_layer_test.go`.
+
+**Changes**:
+- Added `tui.HeatmapPaletteDepth` and `tui.HeatmapPaletteFromEnv` with truecolor, xterm 256 and ANSI 16 mappings for Palette A. Health layer colors: up UDP ok `#87FB67` (256: `119`, 16: `10`), up unchecked `#4C9A3A` (`71`, `2`), up no UDP `#EFF7BB` (`229`, `11`), connecting `#0099FF` (`33`, `12`), dropped `#007ACC` (`32`, `6`), parked `#4B5563` (`240`, `7` dim) and dead `#1C232B` (`235`, `8`). Applied across all six heatmap styles and color themes including `default` and `neon`, while `NO_COLOR`, mono, ASCII and colorblind retain their existing rendering.
+- Bound key `h` to toggle the Proxies heatmap between the default health layer and an IPv6 layer (not persisted in `top.conf`; key `6` opens the IPv4 / IPv6 page). IPv6 layer colors: IPv6 yes with UDP ok `#0099FF` (`33`, `12`), IPv6 yes with UDP unchecked `#2F6F9F` (`25`, `4`), IPv6 yes with no UDP `#EFF7BB` (`229`, `11`), IPv6 no `#5B6674` (`242`, `7`), unknown or not probed `#16324D` (`17`, `6`) and dead `#1C232B` (`235`, `8`).
+- Exposed `ipv6_udp` in `proxy_cell_detail` from `proxyUDPCheckStore.detailFor` and refreshed per-proxy detail lazily while the heatmap is active so both layers show per-proxy UDP and IPv6 UDP state without waiting for hover.
+- Switched the legend and extra rows under the grid in the IPv6 layer to IPv6 counts and the UDP split in matching colors, keeping grid dimensions, hit testing, the per-proxy popup and the `m` menu unchanged. Updated the `?` help overlay to list key `h` and both layer color keys.
 
 **Status**: ✅ On the branch, pending the next tagged release.
