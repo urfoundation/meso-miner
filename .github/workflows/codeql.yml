@@ -39,10 +39,11 @@ jobs:
       - name: Build Go projects
         run: |
           go build ./...
+          go test -run=^$ ./...
           for mod in third_party/npipe/go.mod third_party/go-substrate-rpc-client/go.mod; do
             if [ -f "$mod" ]; then
               dir=${mod%/go.mod}
-              (cd "$dir" && go build ./...)
+              (cd "$dir" && go build ./... && go test -run=^$ ./...)
             fi
           done
 
