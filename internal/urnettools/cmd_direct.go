@@ -17,8 +17,13 @@ import (
 func newDirectCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "direct [on|off]",
-		Short: "toggle providing on the machine's direct/local IP",
-		Long:  "Turn providing on the machine's direct/local IP address on or off. By default both the direct IP and the configured proxy list are used for providing. Running 'direct off' disables the direct IP — only proxies from --proxy_file / --proxy_url are used. The change takes effect immediately on a running provider (via reload) or on next start. Also settable at startup via DISABLE_DIRECT_IP=1 env var (cannot be toggled at runtime).",
+		Short: "toggle providing on the host direct IP",
+		Long: "Turn providing on the host direct IP address on or off. By default, the provider\n" +
+			"uses both the direct IP and the configured proxy list. Run 'direct off' to\n" +
+			"use only proxies from --proxy_file or --proxy_url. The change takes effect\n" +
+			"immediately on a running provider through reload, or on the next start. You\n" +
+			"can also disable direct IP at startup with DISABLE_DIRECT_IP=1 (cannot be\n" +
+			"toggled at runtime).",
 		Example: `  urnet-tools direct off
   urnet-tools direct off --unit urnetwork-native.service
   urnet-tools direct on`,
