@@ -22,8 +22,8 @@ func newDirectCmd() *cobra.Command {
 			"uses both the direct IP and the configured proxy list. Run 'direct off' to\n" +
 			"use only proxies from --proxy_file or --proxy_url. The change takes effect\n" +
 			"immediately on a running provider through reload, or on the next start. You\n" +
-			"can also disable direct IP at startup with DISABLE_DIRECT_IP=1 (cannot be\n" +
-			"toggled at runtime).",
+			"can also disable direct IP at startup with DISABLE_DIRECT_IP=1. A saved\n" +
+			"'direct on' or 'direct off' takes precedence over that variable.",
 		Example: `  urnet-tools direct off
   urnet-tools direct off --unit urnetwork-native.service
   urnet-tools direct on`,
