@@ -63,7 +63,7 @@ Test files sit beside the code they test (`*_test.go`).
 - `extender/`: extender transport.
 - `extenderrole/`, `gossip/`: extender serving core and its feed layer (see [Extender](/urfoundation/meso-miner/wiki/Extender)).
 - `fingerprint/`: ClientHello capture and diff tooling.
-- `blocker/`: tool that builds the default block lists. `security/`: source list URLs for the IP blocklist.
+- `blocker/`: tool that builds the default block lists. `blocker/sign` signs a network update payload. `security/`: source list URLs for the IP blocklist.
 - `hotkeywallet/`, `durablesys/`, `durablevolume/`: Bittensor wallet storage, claim tools and fleet storage durable-disk support. `durablevolume` also exposes `CheckOwnerLocalPreparation`, a read-only owner-local plan preflight check used before applying fleet storage.
 - `emoji/`, `res/`: small assets.
 - `third_party/`: vendored Go packages (Substrate RPC client, Windows named pipes, yamux). Licenses are in `THIRD_PARTY_LICENSES.md`.
