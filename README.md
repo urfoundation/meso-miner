@@ -198,6 +198,9 @@ walkthrough, including the `.txt.txt` extension trap: [Adding Proxies](docs/Addi
 
 ### Uninstall
 
+<details>
+<summary>Uninstall commands by platform</summary>
+
 **🐧 Linux**
 
 ```sh
@@ -226,6 +229,8 @@ docker rm -f <container> && docker rmi ghcr.io/urfoundation/meso-miner:latest
 rm /usr/local/bin/urnet-docker   # root install
 rm ~/.local/bin/urnet-docker     # non-root install
 ```
+
+</details>
 
 ### 🐋 Docker (Production-Ready)
 
