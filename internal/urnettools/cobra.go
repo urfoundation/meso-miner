@@ -703,27 +703,33 @@ func newProxyCmd() *cobra.Command {
 }
 
 func newReinstallCmd() *cobra.Command {
-	return withHelp(newCobraCmd("reinstall", "reinstall provider", nil, func(cmd *cobra.Command, args []string) error {
+	return withHelp(newCobraCmd("reinstall", "reinstall the provider binary and unit", nil, func(cmd *cobra.Command, args []string) error {
 		return parseGlobal(args, func(force, dryRun bool, rest []string) error {
 			return cmdReinstall(rest, force, dryRun)
 		})
-	}), "Re-fetch the current release's provider binary to its existing path, ensure the unit, and restart it, using the same verified download-and-swap path as update. Asks for a typed \"yes\" unless you pass -f/--force.", "  urnet-tools reinstall --unit urnetwork-native.service\n  urnet-tools reinstall --force")
+	}),
+		"Download the current release binary to the existing path, verify its digest,\nensure the service unit, and restart it. Type \"yes\" to confirm, or pass\n-f/--force.",
+		"  urnet-tools reinstall --unit urnetwork-native.service\n  urnet-tools reinstall --force")
 }
 
 func newUninstallCmd() *cobra.Command {
-	return withHelp(newCobraCmd("uninstall", "uninstall provider", nil, func(cmd *cobra.Command, args []string) error {
+	return withHelp(newCobraCmd("uninstall", "remove the provider binary, state, and unit", nil, func(cmd *cobra.Command, args []string) error {
 		return parseGlobal(args, func(force, dryRun bool, rest []string) error {
 			return cmdUninstall(rest, force, dryRun)
 		})
-	}), "Remove the targeted provider: disable and stop its unit, remove its auto-update artifacts, and delete the binary and state directory. This is fully destructive, so it asks for a typed \"yes\" unless you pass -f/--force, and refuses to touch anything that does not look like a real install path.", "  urnet-tools uninstall --unit urnetwork-native.service\n  urnet-tools uninstall --force")
+	}),
+		"Remove the targeted provider: stop and disable its unit, remove its auto-update\ntimers, and delete its binary and state directory. It refuses paths that do not\nmatch a real install. Type \"yes\" to confirm, or pass -f/--force.",
+		"  urnet-tools uninstall --unit urnetwork-native.service\n  urnet-tools uninstall --force")
 }
 
 func newAutoUpdateCmd() *cobra.Command {
-	return withHelp(newCobraCmd("auto-update", "manage auto-update schedule", []string{"autoupdate"}, func(cmd *cobra.Command, args []string) error {
+	return withHelp(newCobraCmd("auto-update", "manage the auto-update schedule", []string{"autoupdate"}, func(cmd *cobra.Command, args []string) error {
 		return parseGlobal(args, func(force, dryRun bool, rest []string) error {
 			return cmdAutoUpdate(rest, force, dryRun)
 		})
-	}), "Set the auto-update schedule for the targeted provider to daily, weekly, or monthly, or turn it off. Honors --dry-run, which prints the plan and changes nothing.", "  urnet-tools auto-update daily --unit urnetwork-native.service\n  urnet-tools auto-update off")
+	}),
+		"Set the auto-update schedule for a provider to daily, weekly, or monthly, or\nturn it off. Pass --dry-run to print the plan without making changes.",
+		"  urnet-tools auto-update daily --unit urnetwork-native.service\n  urnet-tools auto-update off")
 }
 
 func newAutoStartCmd() *cobra.Command {
@@ -731,15 +737,17 @@ func newAutoStartCmd() *cobra.Command {
 		return parseGlobal(args, func(force, dryRun bool, rest []string) error {
 			return cmdAutoStart(rest, force, dryRun)
 		})
-	}), "Turn on or off whether the targeted provider's unit starts automatically on login. Honors --dry-run, which prints the plan and changes nothing.", "  urnet-tools auto-start on --unit urnetwork-native.service\n  urnet-tools auto-start off")
+	}),
+		"Turn on or off whether the targeted provider unit starts automatically on login.\nPass --dry-run to print the plan without making changes.",
+		"  urnet-tools auto-start on --unit urnetwork-native.service\n  urnet-tools auto-start off")
 }
 
 func newSelfHealCmd() *cobra.Command {
 	// cmdSelfHeal has its own -h handling; building raw preserves it.
 	return &cobra.Command{
 		Use:                "self-heal",
-		Short:              "self heal",
-		Long:               "Toggle or report the provider's self-heal marker file, which enables its automatic proxy load-gate and cleanup. Run with on, off, or status (the default with no argument).",
+		Short:              "toggle proxy load gate and cleanup",
+		Long:               "Toggle or show the provider's self-heal marker file. When on, the provider runs\nits proxy load gate and dead-proxy cleanup. Pass on, off, or status (the\ndefault).",
 		Example:            "  urnet-tools self-heal status\n  urnet-tools self-heal on\n  urnet-tools self-heal off",
 		Aliases:            []string{"selfheal"},
 		DisableFlagParsing: true,
@@ -759,9 +767,11 @@ func newIPDetectCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "show-ip",
 		Short: "show the public IP on the dashboard label",
-		Long: "Toggle or report whether the provider appends its public IP (fetched via ip.me) to the dashboard identity label set by `rename`. " +
-			"Run with on, off, or status (the default with no argument). When off, the provider reports only the node name without an IP unless URNETWORK_PUBLIC_IP is set. " +
-			"This controls what the dashboard displays, not which address the provider serves on; for that see `direct`.",
+		Long: "Toggle or show whether the provider appends its public IP (from ip.me) to the\n" +
+			"dashboard label set by 'rename'. Pass on, off, or status (the default). When\n" +
+			"off, the provider reports only the node name unless URNETWORK_PUBLIC_IP is set.\n" +
+			"This changes only the dashboard display label. It does not choose the address the\n" +
+			"provider serves on. Use 'direct' to turn providing on the direct IP on or off.",
 		Example: "  urnet-tools show-ip status\n  urnet-tools show-ip off\n  urnet-tools show-ip on",
 		// ip-detect/ipdetect named the mechanism rather than the effect, and
 		// read as a diagnostic that would report the IP. Kept as aliases so
@@ -781,7 +791,7 @@ func newHistoryCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:                "history [limit] [--cursor <cursor>]",
 		Short:              "show command audit trail",
-		Long:               "Show this box's command audit trail: the urnet-tools commands run against a provider, newest last, with their outcome. Read-only: reads the provider's audit ring from its state dir; needs no root beyond the file's own permissions. --cursor continues a paged read from where the last page ended. Alias: audit.",
+		Long:               "Show the provider's command audit trail, newest last, with each outcome.\nThis is read-only and queries the provider over its control socket. Default\nlimit is 50 (max 100). Pass --cursor to read older pages. Alias: audit.",
 		Example:            "  urnet-tools history\n  urnet-tools history 50\n  urnet-tools history 50 --cursor <cursor>",
 		Aliases:            []string{"audit"},
 		DisableFlagParsing: true,
@@ -797,8 +807,8 @@ func newHistoryCmd() *cobra.Command {
 func newMetricsCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:                "metrics [status|on|off|listen <ip:port|auto>]",
-		Short:              "show, toggle, or move the Prometheus /metrics endpoint",
-		Long:               "Show, enable, disable, or move the provider's Prometheus /metrics endpoint. 'listen <ip:port|auto>' moves where it serves; 'auto' picks the listen address. Changes are applied to the running provider at its next tick, with no restart. Honors -n/--dry-run, which prints the plan and sends nothing.",
+		Short:              "manage the Prometheus /metrics endpoint",
+		Long:               "Show, enable, disable, or move the provider's Prometheus /metrics endpoint.\nPass 'listen <ip:port|auto>' to change the listen address. Changes apply to the\nrunning provider on its next tick with no restart. Pass -n/--dry-run to print\nthe plan without sending it.",
 		Example:            "  urnet-tools metrics\n  urnet-tools metrics on\n  urnet-tools metrics listen 0.0.0.0:9099",
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1009,8 +1019,8 @@ func cmdMetrics(args []string, dryRun bool) error {
 func newSmartDialerCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:                "smart-dialer [status|on|off]",
-		Short:              "show or toggle measured-cost transport preference (skip DPI-circumvention cost when the network does not need it)",
-		Long:               "Show or toggle the measured-cost transport preference: when the network does not need DPI circumvention, the provider prefers transport paths that avoid its cost. 'status' (the default) reports the current value; on and off change it. The change is persisted; the command reports whether it is already in force or takes effect at the provider's next start. Honors -n/--dry-run. Alias: smart_dialer.",
+		Short:              "toggle measured-cost transport preference",
+		Long:               "Show or toggle measured-cost transport preference. When on, the provider\nprefers faster transports when DPI circumvention is unneeded. Pass status (the\ndefault), on, or off. The tool persists the setting and reports whether it\napplies now or on the next start. Honors -n/--dry-run. Alias: smart_dialer.",
 		Example:            "  urnet-tools smart-dialer\n  urnet-tools smart-dialer on\n  urnet-tools smart-dialer off --unit urnetwork-native.service",
 		Aliases:            []string{"smart_dialer"},
 		DisableFlagParsing: true,
@@ -1144,9 +1154,9 @@ var profileDescriptions = map[string]string{
 
 func newProfileCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                "profile [auto|turbo-v4|turbo-v8|eco|lowmem]",
-		Short:              "show or set the memory/GC tuning profile",
-		Long:               "Show or set the provider's memory/GC tuning profile: auto sizes the box, turbo-v4 and turbo-v8 raise throughput on RAM-rich machines, eco GC-tunes for low RAM, and lowmem shrinks buffers for maximum savings. With no argument it prints the current value and the settable profiles. A change takes effect on the provider's next restart; turbo, eco and lowmode are the runtime-settable equivalents. Alias: profiles.",
+		Use:                "profile [auto|turbo-v4|turbo-v8|eco|lowmem|list]",
+		Short:              "show or set the memory and GC tuning profile",
+		Long:               "Show or set the provider's memory and GC tuning profile. Available profiles:\nauto (sizes the box), turbo-v4 and turbo-v8 (higher throughput on high-RAM\nhosts), eco (GC-tuned for low RAM), and lowmem (minimal buffers for max RAM\nsavings). Run with no argument to show the current profile, or pass 'list' to\nlist all profiles with descriptions. Changes take effect on the next restart.\nThe turbo, eco, and lowmode commands set the same profile and restart the unit\nfor you. Alias: profiles.",
 		Example:            "  urnet-tools profile\n  urnet-tools profile auto\n  urnet-tools profile lowmem --unit urnetwork-native.service",
 		Aliases:            []string{"profiles"},
 		DisableFlagParsing: true,
@@ -1283,9 +1293,9 @@ const (
 
 func newDashboardCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:                "dashboard [target]",
-		Short:              "rich provider status dashboard",
-		Long:               "A full-screen, read-only status view of one provider: identity and network, systemd state and uptime, proxy counts and health, bandwidth and client sessions, and the recent capacity decisions. Nothing changes: it reads the provider's state and control socket and prints the panel. Aliases: dash, panel.",
+		Use:                "dashboard",
+		Short:              "print provider status summary panel",
+		Long:               "Print a read-only status panel for one provider. It shows running state,\nversion, PID, network identity, JWT expiry, control socket reachability,\nactive profile, active overrides, pending restart notices, and configured\nproxy sources. Aliases: dash, panel.",
 		Example:            "  urnet-tools dashboard\n  urnet-tools dashboard --unit urnetwork-native.service",
 		Aliases:            []string{"dash", "panel"},
 		DisableFlagParsing: true,
