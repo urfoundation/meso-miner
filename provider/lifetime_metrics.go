@@ -57,13 +57,12 @@ type lifetimeMetrics struct {
 	TrafficSince       time.Time `json:"traffic_since,omitempty"`
 	TrafficSinceApprox bool      `json:"traffic_since_approx,omitempty"`
 
-	path            string
-	dirty           bool
-	committed       [8]uint64
-	trafficEpoch    uint64
-	trafficReanchor bool
-	lastFlush       time.Time
-	flushEvery      time.Duration
+	path         string
+	dirty        bool
+	committed    [8]uint64
+	trafficEpoch uint64
+	lastFlush    time.Time
+	flushEvery   time.Duration
 
 	// exists reports whether the file was read and parsed when this store was
 	// loaded. A missing or corrupt file leaves it false, so a merge starts
@@ -319,7 +318,8 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 		diskEpoch = lm.trafficEpoch
 	}
 	for i := range merged {
-		if i >= 6 && (reset || diskEpoch != lm.trafficEpoch) {
+		// Untaken traffic cannot be split at a peer reset; keep it in the new epoch.
+		if i >= 6 && reset {
 			continue
 		}
 		if local[i] >= lm.committed[i] {
@@ -386,9 +386,6 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	}
 	lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
 	lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = merged[4], merged[5], merged[6], merged[7]
-	if !reset && lm.trafficEpoch != diskEpoch {
-		lm.trafficReanchor = true
-	}
 	lm.committed, lm.trafficEpoch = merged, diskEpoch
 	return nil
 }
@@ -419,7 +416,7 @@ func (lm *lifetimeMetrics) TrafficTotals() (billable, moved uint64) {
 }
 
 // syncTrafficEpoch observes a reset made by another live process. The caller
-// holds trafficMu, so the collector can reanchor before sampling again.
+// holds trafficMu, so the collector can sample untaken bytes into the current epoch.
 func (lm *lifetimeMetrics) syncTrafficEpoch() {
 	if lm.path == "" {
 		return
@@ -443,10 +440,6 @@ func (lm *lifetimeMetrics) syncTrafficEpoch() {
 		lm.dirty = false
 		lm.lastFlush = time.Now()
 	}
-	if lm.trafficReanchor && lm.resetTrafficBaseline != nil {
-		lm.resetTrafficBaseline()
-		lm.trafficReanchor = false
-	}
 }
 
 // ResetTraffic persists the reset before returning, restoring memory on failure.
@@ -468,9 +461,6 @@ func (lm *lifetimeMetrics) ResetTraffic() error {
 	}
 	lm.dirty = false
 	lm.lastFlush = time.Now()
-	// The reset callback below reanchors the live proxy baselines, so a
-	// pending reanchor would only drop bytes received after this point.
-	lm.trafficReanchor = false
 	if lm.resetTrafficBaseline != nil {
 		lm.resetTrafficBaseline()
 	}

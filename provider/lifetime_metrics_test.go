@@ -473,7 +473,7 @@ func TestWriteLifetimeMetricsFileSyncsParentDirAfterRename(t *testing.T) {
 	}
 }
 
-func TestLifetimeResetTrafficClearsPendingReanchor(t *testing.T) {
+func TestLifetimeResetTrafficReanchorsOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "lifetime.json")
 	peer := loadLifetimeMetrics(path)
 	peer.Add(1, 0, 0, 0, 0, 0, 100)
@@ -488,7 +488,7 @@ func TestLifetimeResetTrafficClearsPendingReanchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Stale process flushes a non-traffic delta, which observes the newer epoch
-	// and sets trafficReanchor for the next collector tick.
+	// without reanchoring the collector baseline.
 	stale.Add(1, 0, 0, 0, 0, 0, 0)
 	stale.Flush()
 

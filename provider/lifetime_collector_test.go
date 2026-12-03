@@ -573,8 +573,8 @@ func TestLifetimeCollectorKeepsTrafficAfterNoticingPeerReset(t *testing.T) {
 	cancel()
 	<-done
 
-	if _, moved := loadLifetimeMetrics(lp).TrafficTotals(); moved != 500 {
-		t.Fatalf("moved after peer reset = %d, want 500", moved)
+	if _, moved := loadLifetimeMetrics(lp).TrafficTotals(); moved != 600 {
+		t.Fatalf("moved after peer reset = %d, want 600", moved)
 	}
 }
 
@@ -624,5 +624,28 @@ func TestHotswapDrainSamplesAfterProviderWorkersStop(t *testing.T) {
 	}
 	if _, moved := loadLifetimeMetrics(lp).TrafficTotals(); moved != 700 {
 		t.Fatalf("moved after drain = %d, want 700", moved)
+	}
+}
+
+func TestLifetimeCollectorPeerResetKeepsUntakenDeltas(t *testing.T) {
+	_, counters, lp := setupLifetimeCollectorTest(t)
+	if err := connect.RestoreMetricsCounters(counters); err != nil {
+		t.Fatal(err)
+	}
+	key := "10.9.9.9:1080"
+	connect.RegisterProxy(77001, key, key)
+	bw := connect.RegisterProxyBandwidth(77001)
+	defer connect.UnregisterProxy(77001)
+	peer, stale := loadLifetimeMetrics(lp), loadLifetimeMetrics(lp)
+	_, stop := startCollectorForTest(t, stale, nil)
+	bw.BillableRx.Add(500)
+	bw.TotalRx.Add(700)
+	if err := peer.ResetTraffic(); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	bill, moved := loadLifetimeMetrics(lp).TrafficTotals()
+	if bill != 500 || moved != 700 {
+		t.Fatalf("traffic = %d/%d, want 500/700", bill, moved)
 	}
 }
