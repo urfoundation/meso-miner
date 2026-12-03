@@ -529,17 +529,7 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 		defer unlock()
 		disk, _, err := readClientIdentityFile(t.path)
 		if os.IsNotExist(err) {
-			// Recreate a store removed at runtime from memory, with the same
-			// salt, so the reset has a valid file to write and peers keep
-			// comparable digests.
-			disk = parsedClientIdentityData{
-				salt:         t.salt,
-				saltHex:      t.saltHex,
-				since:        time.Unix(0, t.sinceUnixNano.Load()).UTC(),
-				resetVersion: t.resetVersion.Load(),
-				clients:      make(map[[32]byte]int64),
-			}
-			err = nil
+			return fmt.Errorf("client identity store missing; cannot establish reset generation: %w", err)
 		}
 		if err != nil {
 			var pathErr *os.PathError
@@ -642,8 +632,7 @@ func (t *clientIdentityTracker) MaybeFlush(now time.Time) (bool, error) {
 			diskHash, err := hashClientIdentityFile(t.path, t.hashBuf[:])
 			if err != nil {
 				if os.IsNotExist(err) {
-					// The store was removed while the provider ran. Rebuild it
-					// now instead of failing this flush and every later one.
+					// Handle deletion under the store lock.
 					return t.flushLocked(now)
 				}
 				return false, err
@@ -748,15 +737,7 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 
 	raw, err := os.ReadFile(t.path)
 	if os.IsNotExist(err) {
-		// A store deleted at runtime (operator cleanup, a failed restore) is
-		// rebuilt from memory, so a running provider keeps tracking instead of
-		// failing every flush until the next restart.
-		if err := t.rewriteFromMemoryLocked(); err != nil {
-			return false, err
-		}
-		t.lastFlush = now
-		t.clearFlushedDirty(deltas)
-		return true, nil
+		return false, fmt.Errorf("client identity store missing; cannot establish reset generation: %w", err)
 	}
 	if err != nil {
 		return false, err
@@ -823,7 +804,7 @@ func (t *clientIdentityTracker) recoverCorruptLocked() error {
 }
 
 // rewriteFromMemoryLocked writes the whole in-memory set back to a store file
-// that has gone missing, keeping the salt so existing digests stay comparable.
+// after corruption, keeping the salt so existing digests stay comparable.
 // Caller holds flushMu and the store lock.
 func (t *clientIdentityTracker) rewriteFromMemoryLocked() error {
 	parsed := parsedClientIdentityData{
