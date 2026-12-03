@@ -279,7 +279,10 @@ func writeLifetimeMetricsFile(path string, blob []byte) error {
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	return lifetimeMetricsSyncDir(dir)
+	if err := lifetimeMetricsSyncDir(dir); err != nil {
+		return &lifetimeDirectorySyncError{err}
+	}
+	return nil
 }
 
 var lifetimeMetricsSyncDir = syncLifetimeDir
