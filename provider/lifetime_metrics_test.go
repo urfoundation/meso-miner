@@ -488,13 +488,17 @@ func TestLifetimeResetTrafficReanchorsOnce(t *testing.T) {
 	if err := peer.ResetTraffic(); err != nil {
 		t.Fatal(err)
 	}
-	// Stale process flushes a non-traffic delta, which observes the newer epoch
-	// without reanchoring the collector baseline.
+	// Stale process flushes a non-traffic delta, which observes the peer's
+	// newer epoch without reanchoring the collector baseline.
+	beforeEpoch := stale.trafficEpoch
 	stale.Add(1, 0, 0, 0, 0, 0, 0)
 	stale.Flush()
+	if stale.trafficEpoch == beforeEpoch {
+		t.Fatalf("stale flush kept traffic epoch %d; it never saw the peer's reset, so the rest of this test proves nothing", beforeEpoch)
+	}
 
-	// Before the next collector tick, stale performs a local reset, which
-	// already reanchors live proxy baselines.
+	// Before the next collector tick, stale performs a local reset, which is
+	// the only path that reanchors live proxy baselines.
 	if err := stale.ResetTraffic(); err != nil {
 		t.Fatal(err)
 	}
