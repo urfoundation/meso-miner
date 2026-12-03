@@ -67,6 +67,7 @@ type lifetimeMetrics struct {
 	committed       [8]uint64
 	trafficEpoch    uint64
 	lastFlush       time.Time
+	lastSavedAt     time.Time // saved_at of this process's last committed state
 	flushEvery      time.Duration
 	lastDiskHash    [32]byte
 	hasDiskHash     bool
@@ -128,6 +129,25 @@ func readLifetimeMetricsFile(path string) (persisted persistedLifetimeMetrics, h
 		return persistedLifetimeMetrics{}, [32]byte{}, false, nil
 	}
 	return persisted, sha256.Sum256(data), true, nil
+}
+
+// lifetimeRecordPrecedes reports whether the persisted record is dated at or
+// before at, the saved_at of this process's last committed state. A record
+// carrying the traffic fields that predates our own write is explicit state
+// (a legacy or restored file) and keeps the contract that a present value,
+// even zero, is authoritative. A record dated after it was written by a live
+// process with an older view, which is the stale handoff flush the committed
+// floor exists to reject. A record with no parseable saved_at has unknown
+// provenance, so it is not trusted to roll anything back.
+func lifetimeRecordPrecedes(p persistedLifetimeMetrics, at time.Time) bool {
+	if at.IsZero() {
+		return false
+	}
+	savedAt, err := time.Parse(time.RFC3339, p.SavedAt)
+	if err != nil || savedAt.IsZero() {
+		return false
+	}
+	return !savedAt.After(at)
 }
 
 type lifetimeDirectorySyncError struct{ err error }
@@ -242,6 +262,7 @@ func loadLifetimeMetrics(path string) *lifetimeMetrics {
 	// full throttle window after an already-stale file.
 	if savedAt, perr := time.Parse(time.RFC3339, persisted.SavedAt); perr == nil {
 		lm.lastFlush = savedAt
+		lm.lastSavedAt = savedAt
 	}
 	return lm
 }
@@ -412,9 +433,11 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset bool, lockTimeout time
 		merged = lm.committed
 		diskEpoch = lm.trafficEpoch
 	}
-	// An earlier traffic epoch cannot describe the current one: these counters
-	// only grow, so a smaller disk value is a stale write, not history.
-	staleTraffic := diskEpoch < lm.trafficEpoch
+	// A lower epoch is only overridden when it cannot be explicit older state.
+	// A record dated at or before our own commit is a legacy or restored file;
+	// one dated after it, or with no date at all, is a stale write by a live
+	// process, and its traffic totals must not roll the committed ones back.
+	staleTraffic := diskEpoch < lm.trafficEpoch && !lifetimeRecordPrecedes(disk, lm.lastSavedAt)
 	for i := 0; i < 6; i++ {
 		if merged[i] < lm.committed[i] {
 			merged[i] = lm.committed[i]
@@ -468,6 +491,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset bool, lockTimeout time
 		trafficSinceValue = trafficSince.UTC().Format(time.RFC3339)
 	}
 	movedBytes, trafficEpoch := merged[7], diskEpoch
+	savedAt := time.Now().UTC()
 	blob, err := json.MarshalIndent(persistedLifetimeMetrics{
 		PQEOpens:      merged[0],
 		ClasOpens:     merged[1],
@@ -478,7 +502,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset bool, lockTimeout time
 		BillableBytes: merged[6],
 		MovedBytes:    &movedBytes,
 		TrafficEpoch:  &trafficEpoch,
-		SavedAt:       time.Now().UTC().Format(time.RFC3339),
+		SavedAt:       savedAt.Format(time.RFC3339),
 		Since:         sinceValue,
 		SinceApprox:   sinceApprox,
 		TrafficSince:  trafficSinceValue,
@@ -487,7 +511,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset bool, lockTimeout time
 	if err != nil {
 		return err
 	}
-	diskHash, err := writeLifetimeMetricsFile(lm.path, blob)
+	writeHash, err := writeLifetimeMetricsFile(lm.path, blob)
 	var syncErr *lifetimeDirectorySyncError
 	if err != nil && !errors.As(err, &syncErr) {
 		return err
@@ -500,8 +524,9 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset bool, lockTimeout time
 	lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
 	lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = merged[4], merged[5], merged[6], merged[7]
 	lm.committed, lm.trafficEpoch = merged, diskEpoch
-	lm.lastDiskHash = diskHash
+	lm.lastDiskHash = writeHash
 	lm.hasDiskHash = true
+	lm.lastSavedAt = savedAt
 	return err
 }
 
@@ -572,7 +597,7 @@ func (lm *lifetimeMetrics) syncTrafficEpoch() {
 				return
 			}
 			totals, epoch := disk.mergeTotals(lm.committed[7], lm.trafficEpoch)
-			staleTraffic := epoch < lm.trafficEpoch
+			staleTraffic := epoch < lm.trafficEpoch && !lifetimeRecordPrecedes(disk, lm.lastSavedAt)
 			for i := 0; i < 6; i++ {
 				if totals[i] < lm.committed[i] {
 					totals[i] = lm.committed[i]
@@ -600,6 +625,9 @@ func (lm *lifetimeMetrics) syncTrafficEpoch() {
 			}
 			lm.lastDiskHash = hash
 			lm.hasDiskHash = true
+			if savedAt, perr := time.Parse(time.RFC3339, disk.SavedAt); perr == nil {
+				lm.lastSavedAt = savedAt
+			}
 		}
 	}
 }
