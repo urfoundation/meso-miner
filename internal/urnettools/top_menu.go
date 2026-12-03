@@ -2,8 +2,10 @@ package urnettools
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/urnetwork/connect/internal/tui"
 	"github.com/urnetwork/connect/internal/tui/tcellui"
@@ -18,6 +20,8 @@ const (
 	topMenuAfterglow
 	topMenuHeatmap
 	topMenuScan
+	topMenuResetLifetime
+	topMenuResetClients
 	topMenuRows
 )
 
@@ -71,6 +75,11 @@ func (m *topModel) menuHandle(ev tcellui.Event) (consumed bool) {
 		}
 		return true
 	case tcellui.EventKey:
+		if m.resetLifetimeConfirm {
+			m.resetLifetimeConfirm = false
+			m.menuNote = "reset cancelled"
+			return true
+		}
 		switch ev.Key {
 		case tcellui.KeyCtrlC:
 			return false
@@ -87,6 +96,19 @@ func (m *topModel) menuHandle(ev tcellui.Event) (consumed bool) {
 		}
 		return true
 	case tcellui.EventRune:
+		if m.resetLifetimeConfirm {
+			m.resetLifetimeConfirm = false
+			if ev.Rune == 'R' {
+				if m.menuSel == topMenuResetClients {
+					m.resetLifetimeClients()
+				} else {
+					m.resetLifetimeTraffic()
+				}
+			} else {
+				m.menuNote = "reset cancelled"
+			}
+			return true
+		}
 		switch ev.Rune {
 		case 'q', 'Q':
 			return false
@@ -145,10 +167,56 @@ func (m *topModel) menuCycle(d int) {
 	case topMenuScan:
 		m.triggerProxyScan()
 		return
+	case topMenuResetLifetime:
+		m.resetLifetimeConfirm = true
+		m.menuNote = "Press uppercase R to reset lifetime traffic"
+		return
+	case topMenuResetClients:
+		m.resetLifetimeConfirm = true
+		m.menuNote = "Press uppercase R to reset unique clients"
+		return
 	}
 	if err := saveTopSettings(m.settingsPath, m.settings()); err != nil {
 		m.menuNote = "could not save: " + err.Error()
 	}
+}
+
+// topResetTimeout bounds the wait for a reset reply. The request is not
+// abandoned when it expires: a provider still applying a reset keeps going, so
+// a deadline is reported as "still applying", never as a failure.
+var topResetTimeout = 30 * time.Second
+
+// sendTopResetRequest is a seam for tests. The request itself is unchanged;
+// only the wait now happens off the UI goroutine.
+var sendTopResetRequest = func(sockPath string, req controlRequest) (controlResponse, error) {
+	return sendSocketRequestTimeout(sockPath, req, topResetTimeout)
+}
+
+func (m *topModel) resetLifetimeClients() {
+	m.queueReset("reset_unique_clients", "unique clients reset", "resetting unique clients...")
+}
+
+func (m *topModel) resetLifetimeTraffic() {
+	m.queueReset("reset_lifetime_traffic", "lifetime traffic reset", "resetting lifetime traffic...")
+}
+
+// queueReset hands a reset to the run loop, which sends it on its own
+// goroutine. A large store can take longer than a socket timeout, and the menu
+// must stay responsive while the provider applies it.
+func (m *topModel) queueReset(cmd, done, pending string) {
+	p := m.provider()
+	if p.StateDir == "" {
+		m.menuNote = "no provider selected"
+		return
+	}
+	m.resetPending = &topResetPending{
+		gen:      m.gen,
+		sockPath: filepath.Join(p.StateDir, "provider.sock"),
+		cmd:      cmd,
+		done:     done,
+		menu:     m.openMenuReply(),
+	}
+	m.menuNote = pending
 }
 
 // drawMenu draws the menu centered over the screen.
@@ -160,18 +228,22 @@ func (m *topModel) drawMenu(b *tui.Buffer) {
 		seconds = defaultProxyAfterglowSeconds
 	}
 	rows := [topMenuRows]row{
-		topMenuTheme:     {"Theme", m.theme.Name},
-		topMenuGraph:     {"Graph style", m.graph.String()},
-		topMenuAfterglow: {"Dot fade time", strconv.Itoa(seconds) + " s"},
-		topMenuHeatmap:   {"Heatmap style", m.proxyHeatmapStyle.String()},
-		topMenuScan:      {"Capability scan", "press Enter"},
+		topMenuTheme:         {"Theme", m.theme.Name},
+		topMenuGraph:         {"Graph style", m.graph.String()},
+		topMenuAfterglow:     {"Dot fade time", strconv.Itoa(seconds) + " s"},
+		topMenuHeatmap:       {"Heatmap style", m.proxyHeatmapStyle.String()},
+		topMenuScan:          {"Capability scan", "press Enter"},
+		topMenuResetLifetime: {"Reset lifetime traffic", "confirm"},
+		topMenuResetClients:  {"Reset unique clients", "confirm"},
 	}
 	hints := [topMenuRows][3]string{
-		topMenuTheme:     {"The colors of the whole dashboard.", "", ""},
-		topMenuGraph:     {"The symbols the graphs are drawn with.", "", ""},
-		topMenuAfterglow: {fmt.Sprintf("A bright dot fades out over %d s after", seconds), "its proxy's traffic drops.", "Steady traffic stays lit."},
-		topMenuHeatmap:   {"The layout of the proxy heatmap.", "", ""},
-		topMenuScan:      {"Start a UDP and IPv6 scan on the selected provider.", "The heatmap sweeps until it finishes.", ""},
+		topMenuTheme:         {"The colors of the whole dashboard.", "", ""},
+		topMenuGraph:         {"The symbols the graphs are drawn with.", "", ""},
+		topMenuAfterglow:     {fmt.Sprintf("A bright dot fades out over %d s after", seconds), "its proxy's traffic drops.", "Steady traffic stays lit."},
+		topMenuHeatmap:       {"The layout of the proxy heatmap.", "", ""},
+		topMenuScan:          {"Start a UDP and IPv6 scan on the selected provider.", "The heatmap sweeps until it finishes.", ""},
+		topMenuResetLifetime: {"Reset saved billed and moved totals.", "Confirm with uppercase R.", ""},
+		topMenuResetClients:  {"Reset saved distinct client history.", "Confirm with uppercase R.", ""},
 	}
 	const w = 46
 	h := topMenuRows + 9

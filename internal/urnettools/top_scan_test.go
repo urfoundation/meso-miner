@@ -93,7 +93,7 @@ func TestProxyScanReplyStaysOutOfANewerMenu(t *testing.T) {
 	// the same session on another row keeps the note off that row too
 	m.menuSel = int(topMenuTheme)
 	m.menuNote = ""
-	sameSessionMenu := topScanMenu{session: m.menuSession, sel: int(topMenuScan)}
+	sameSessionMenu := topMenuReply{session: m.menuSession, sel: int(topMenuScan)}
 	m.applyProxyScan(gen, controlResponse{OK: true, Value: "started"}, nil, sameSessionMenu)
 	if m.menuNote != "" {
 		t.Fatalf("a reply from another row wrote menuNote=%q", m.menuNote)
@@ -126,7 +126,7 @@ func TestApplyProxyScanSetsFooterNotice(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := topHeatGridModel(t, tui.DefaultTheme(), 3)
-			m.applyProxyScan(m.gen, tc.resp, tc.err, topScanMenu{})
+			m.applyProxyScan(m.gen, tc.resp, tc.err, topMenuReply{})
 			if m.notice != tc.want || !m.noticeActive() {
 				t.Fatalf("notice=%q active=%v, want %q active=true", m.notice, m.noticeActive(), tc.want)
 			}

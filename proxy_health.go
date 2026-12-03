@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/bits"
 	"net"
 	"net/url"
 	"sort"
@@ -65,6 +66,18 @@ type ProxyBandwidth struct {
 	// mu: it is only read and written while the registry lock is held.
 	seeded bool
 
+	// inherited* counters are bytes added from persisted history rather than
+	// moved by this process. Keep directions separate so summing Rx and Tx
+	// cannot wrap before the inherited amount is subtracted.
+	inheritedBillableRx uint64
+	inheritedBillableTx uint64
+	inheritedMovedRx    uint64
+	inheritedMovedTx    uint64
+	// takenBillable and takenMoved track the process-local bytes already
+	// consumed by TakeProxyBandwidthDeltas. All are guarded by proxyHealthMu.
+	takenBillable uint64
+	takenMoved    uint64
+
 	trafficMu sync.Mutex
 
 	// retiredV6 is the largest IPv6 total already folded into the aggregate
@@ -105,9 +118,34 @@ func (self *ProxyBandwidth) addTraffic(base, v6 *atomic.Uint64, count uint64, is
 // flow when a client makes many rapid requests (e.g. browser tabs).
 const clientPresenceGrace = 10 * time.Second
 
+var natClientObserver struct {
+	sync.RWMutex
+	fn func(Id, time.Time)
+}
+
+// SetNATClientObserver sets the observer for NAT source session activity.
+// The callback runs synchronously on the packet path, so it must be fast and
+// must not re-enter the NAT buffer or call SetNATClientObserver. Passing nil
+// stops future observations and waits for any callbacks already in flight to
+// finish before returning.
+func SetNATClientObserver(fn func(Id, time.Time)) {
+	natClientObserver.Lock()
+	natClientObserver.fn = fn
+	natClientObserver.Unlock()
+}
+
+func observeNATClient(id Id, at time.Time) {
+	// The read lock is held across the callback so a nil set, which takes the
+	// write lock, cannot return while a callback still runs.
+	natClientObserver.RLock()
+	defer natClientObserver.RUnlock()
+	if fn := natClientObserver.fn; fn != nil {
+		fn(id, at)
+	}
+}
+
 func (self *ProxyBandwidth) AddSession(key any, start time.Time) {
 	self.mu.Lock()
-	defer self.mu.Unlock()
 	if self.sessions == nil {
 		self.sessions = make(map[any]time.Time)
 	}
@@ -119,6 +157,10 @@ func (self *ProxyBandwidth) AddSession(key any, start time.Time) {
 	}
 	self.sessions[key] = start
 	self.lastActivity = time.Now()
+	self.mu.Unlock()
+	if path, ok := key.(TransferPath); ok {
+		observeNATClient(path.SourceId, start)
+	}
 }
 
 func (self *ProxyBandwidth) RemoveSession(key any) {
@@ -264,10 +306,26 @@ var (
 	// metrics series uses this aggregate; the chart keeps reading live totals.
 	proxyRetiredV6 ProxyBandwidthFamily
 
+	// Pending deltas and retained records from unregistered proxies, guarded by
+	// proxyHealthMu. Both unregister paths use the same retirement boundary.
+	proxyRetiredBillable  uint64
+	proxyRetiredMoved     uint64
+	proxyRetiredBandwidth []retiredProxyBandwidth
+
 	proxyLifetimeRecovered int
 	proxyLifetimeLost      int
 	proxyBaselineSet       bool
 )
+
+// retiredProxyIdleTakes allows roughly ten minutes for late writes at the
+// collector's usual 10-second cadence, while eventually releasing idle records.
+// Traffic arriving after eviction cannot be counted without a worker join.
+const retiredProxyIdleTakes = 60
+
+type retiredProxyBandwidth struct {
+	bw        *ProxyBandwidth
+	idleTakes int
+}
 
 // RegisterProxy records that index dials address under identity key (see
 // ProxySettings.Key() — for now every caller passes address itself as key;
@@ -520,6 +578,12 @@ func UnregisterProxy(id int) {
 		// Persist the final byte totals before the record goes away, so bytes
 		// moved since the last flush are not lost with it.
 		foldProxyBandwidthLocked(h.key, h.bw)
+		b, m := takeProxyBandwidthDeltaLocked(h.bw)
+		proxyRetiredBillable += b
+		proxyRetiredMoved += m
+		if h.bw != nil {
+			proxyRetiredBandwidth = append(proxyRetiredBandwidth, retiredProxyBandwidth{bw: h.bw})
+		}
 		retireProxyV6Locked(h.bw)
 	}
 	delete(proxyHealthByIndex, id)
@@ -691,6 +755,75 @@ func ProxyHealthSnapshotWithIdentities(held map[string]bool) (up int, dead []str
 		}
 	}
 	return up, dead, degraded, bandwidth, connecting, online, proxied
+}
+
+func takeProxyBandwidthDeltaLocked(bw *ProxyBandwidth) (billable, moved uint64) {
+	if bw == nil {
+		return 0, 0
+	}
+	localBillableRx := subtractInherited(bw.BillableRx.Load(), bw.inheritedBillableRx)
+	localBillableTx := subtractInherited(bw.BillableTx.Load(), bw.inheritedBillableTx)
+	localBillable := saturatingAddUint64(localBillableRx, localBillableTx)
+	if localBillable > bw.takenBillable {
+		billable = localBillable - bw.takenBillable
+		bw.takenBillable = localBillable
+	}
+	localMovedRx := subtractInherited(bw.TotalRx.Load(), bw.inheritedMovedRx)
+	localMovedTx := subtractInherited(bw.TotalTx.Load(), bw.inheritedMovedTx)
+	localMoved := saturatingAddUint64(localMovedRx, localMovedTx)
+	if localMoved > bw.takenMoved {
+		moved = localMoved - bw.takenMoved
+		bw.takenMoved = localMoved
+	}
+	return billable, moved
+}
+
+func subtractInherited(counter, inherited uint64) uint64 {
+	if counter < inherited {
+		return 0
+	}
+	return counter - inherited
+}
+
+func saturatingAddUint64(a, b uint64) uint64 {
+	sum, carry := bits.Add64(a, b, 0)
+	if carry != 0 {
+		return ^uint64(0)
+	}
+	return sum
+}
+
+// TakeProxyBandwidthDeltas returns process-local billable and total bytes moved
+// since the previous call across all registered and recently unregistered
+// proxies, excluding totals inherited from persisted counters or hotswap
+// catch-up, and advances each proxy's cursor.
+func TakeProxyBandwidthDeltas() (billable, moved uint64) {
+	proxyHealthMu.Lock()
+	defer proxyHealthMu.Unlock()
+	billable, moved = proxyRetiredBillable, proxyRetiredMoved
+	proxyRetiredBillable, proxyRetiredMoved = 0, 0
+	retained := proxyRetiredBandwidth[:0]
+	for _, record := range proxyRetiredBandwidth {
+		b, m := takeProxyBandwidthDeltaLocked(record.bw)
+		billable += b
+		moved += m
+		if b != 0 || m != 0 {
+			record.idleTakes = 0
+		} else {
+			record.idleTakes++
+		}
+		if record.idleTakes < retiredProxyIdleTakes {
+			retained = append(retained, record)
+		}
+	}
+	clear(proxyRetiredBandwidth[len(retained):])
+	proxyRetiredBandwidth = retained
+	for _, h := range proxyHealthByIndex {
+		b, m := takeProxyBandwidthDeltaLocked(h.bw)
+		billable += b
+		moved += m
+	}
+	return billable, moved
 }
 
 // ProxyBandwidthTotals sums the cumulative billable and total (rx plus tx) byte
@@ -1103,6 +1236,9 @@ func ResetProxyHealthForTesting() {
 	proxyHealthMu.Lock()
 	proxyHealthByIndex = map[int]*proxyHealth{}
 	proxyHealthByKey = map[string]*proxyHealth{}
+	proxyRetiredBillable = 0
+	proxyRetiredMoved = 0
+	proxyRetiredBandwidth = nil
 	proxyLifetimeRecovered = 0
 	proxyLifetimeLost = 0
 	proxyBaselineSet = false
@@ -1162,6 +1298,13 @@ func UnregisterProxyByKey(key string) {
 	h, ok := proxyHealthByKey[key]
 	if !ok {
 		return
+	}
+	foldProxyBandwidthLocked(h.key, h.bw)
+	b, m := takeProxyBandwidthDeltaLocked(h.bw)
+	proxyRetiredBillable += b
+	proxyRetiredMoved += m
+	if h.bw != nil {
+		proxyRetiredBandwidth = append(proxyRetiredBandwidth, retiredProxyBandwidth{bw: h.bw})
 	}
 	retireProxyV6Locked(h.bw)
 	delete(proxyHealthByKey, key)
