@@ -22,9 +22,10 @@ import (
 const clientIdentityShardCount = 256
 
 type clientIdentityShard struct {
-	mu      sync.Mutex
-	clients map[string]time.Time
-	keys    map[connect.Id]clientIdentityCacheEntry
+	mu          sync.Mutex
+	clients     map[string]time.Time
+	keys        map[connect.Id]clientIdentityCacheEntry
+	resetCutoff time.Time // observations at or before this are pre-reset
 }
 type clientIdentityTracker struct {
 	mu                  sync.RWMutex // protects salt and since; never held over disk I/O
@@ -162,6 +163,10 @@ func (t *clientIdentityTracker) Observe(id connect.Id, at time.Time) {
 	shard := &t.shards[digest[0]]
 	shard.mu.Lock()
 	defer shard.mu.Unlock()
+	if !shard.resetCutoff.IsZero() && !at.After(shard.resetCutoff) {
+		// Captured before the reset boundary: the reset already accounted for it.
+		return
+	}
 	if shard.keys == nil {
 		shard.keys = make(map[connect.Id]clientIdentityCacheEntry)
 	}
@@ -278,9 +283,11 @@ func cloneClientIdentityData(data clientIdentityData) clientIdentityData {
 	return copyData
 }
 
-func mergeClientIdentityData(dst *clientIdentityData, src clientIdentityData) {
+func mergeClientIdentityData(dst *clientIdentityData, src clientIdentityData, resetAdvanced bool) {
 	for key, at := range src.Clients {
-		if src.Since.Before(dst.Since) && !at.After(dst.Since) {
+		// Entries at or before an advanced reset boundary belong to the old
+		// epoch, whatever the local clock said when they were observed.
+		if resetAdvanced && !at.After(dst.Since) {
 			continue
 		}
 		if prev, ok := dst.Clients[key]; !ok || at.After(prev) {
@@ -295,6 +302,7 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 	t.mu.RLock()
 	data := t.data
 	t.mu.RUnlock()
+	var kept map[string]time.Time
 	if t.path != "" {
 		unlock, err := acquirePendingOverridesLock(t.path)
 		if err != nil {
@@ -306,10 +314,17 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 			return err
 		}
 		data.Since = now
-		data.Clients = make(map[string]time.Time)
+		// Apply the cutoff instead of dropping the whole map: a peer may have
+		// recorded activity newer than the reset time.
+		for key, at := range data.Clients {
+			if !at.After(now) {
+				delete(data.Clients, key)
+			}
+		}
 		if _, err := writeClientIdentityData(t.path, data); err != nil {
 			return err
 		}
+		kept = data.Clients
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -322,7 +337,19 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 				delete(shard.clients, key)
 			}
 		}
+		shard.resetCutoff = now
 		shard.keys = nil
+		shard.mu.Unlock()
+	}
+	for key, at := range kept {
+		shard := &t.shards[identityShard(key)]
+		shard.mu.Lock()
+		if shard.clients == nil {
+			shard.clients = make(map[string]time.Time)
+		}
+		if prev, ok := shard.clients[key]; !ok || at.After(prev) {
+			shard.clients[key] = at
+		}
 		shard.mu.Unlock()
 	}
 	data.Since = now
@@ -439,7 +466,7 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 	if local.Since.After(disk.Since) {
 		return false, fmt.Errorf("client identity store reset timestamp moved backwards")
 	}
-	mergeClientIdentityData(&disk, local)
+	mergeClientIdentityData(&disk, local, local.Since.Before(disk.Since))
 	written := generation != t.persistedGeneration
 	if written {
 		diskHash, err := writeClientIdentityData(t.path, disk)
@@ -472,6 +499,9 @@ func (t *clientIdentityTracker) applyDiskLocked(disk clientIdentityData, localSi
 				if !at.After(disk.Since) {
 					delete(shard.clients, key)
 				}
+			}
+			if disk.Since.After(shard.resetCutoff) {
+				shard.resetCutoff = disk.Since
 			}
 			shard.keys = nil
 		}
