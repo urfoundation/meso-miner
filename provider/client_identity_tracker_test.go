@@ -213,17 +213,31 @@ func TestClientIdentityCacheBoundAndThrottle(t *testing.T) {
 	if got := tr.generation.Load(); got != 1 {
 		t.Fatalf("unthrottled observation: %d", got)
 	}
-	for i := 0; i < clientIdentityCacheLimit+1; i++ {
+	// Every filler id must hash into id's own shard, otherwise eviction never
+	// runs and the cache bound is not exercised.
+	shardIndex := clientIdentityShardIndexOf(tr, id)
+	for i, added := 0, 0; added < clientIdentityCacheLimit+1; i++ {
 		var next connect.Id
-		next[0] = byte(i)
-		next[1] = byte(i >> 8)
-		next[2] = 2
+		next[0] = 0xf0
+		next[1] = byte(i)
+		next[2] = byte(i >> 8)
+		next[3] = 2
+		if clientIdentityShardIndexOf(tr, next) != shardIndex {
+			continue
+		}
 		tr.Observe(next, now)
+		added++
+	}
+	if n := len(tr.shards[shardIndex].keys); n > clientIdentityCacheLimit || n == 0 {
+		t.Fatalf("target shard cache size = %d, want 1..%d", n, clientIdentityCacheLimit)
 	}
 	for i := range tr.shards {
 		if len(tr.shards[i].keys) > clientIdentityCacheLimit {
 			t.Fatal("cache exceeded shard limit")
 		}
+	}
+	if got := tr.Snapshot(now).Lifetime; got != 1+clientIdentityCacheLimit+1 {
+		t.Fatalf("lifetime after cache eviction = %d, want %d", got, 1+clientIdentityCacheLimit+1)
 	}
 }
 
