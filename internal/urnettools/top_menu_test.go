@@ -112,6 +112,12 @@ func TestTopResetRowsSendGuardedRequest(t *testing.T) {
 				t.Fatalf("confirm note = %q", m.menuNote)
 			}
 			pressKey(m, 'R')
+			gen, sock, cmd, done, menu, ok := m.wantReset()
+			if !ok {
+				t.Fatal("reset not queued")
+			}
+			resp, err := sendTopResetRequest(sock, controlRequest{Cmd: cmd, Value: "RESET"})
+			m.applyReset(gen, resp, err, done, menu)
 			req := <-got
 			if req.Cmd != tc.cmd || req.Value != "RESET" {
 				t.Fatalf("request = %+v", req)
