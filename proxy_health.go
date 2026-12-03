@@ -305,8 +305,9 @@ var (
 
 	// Process-local bytes retired from unregistered proxies before the next
 	// TakeProxyBandwidthDeltas call. Guarded by proxyHealthMu.
-	proxyRetiredBillable uint64
-	proxyRetiredMoved    uint64
+	proxyRetiredBillable  uint64
+	proxyRetiredMoved     uint64
+	proxyRetiredBandwidth []*ProxyBandwidth
 
 	proxyLifetimeRecovered int
 	proxyLifetimeLost      int
@@ -567,6 +568,9 @@ func UnregisterProxy(id int) {
 		b, m := takeProxyBandwidthDeltaLocked(h.bw)
 		proxyRetiredBillable += b
 		proxyRetiredMoved += m
+		if h.bw != nil {
+			proxyRetiredBandwidth = append(proxyRetiredBandwidth, h.bw)
+		}
 		retireProxyV6Locked(h.bw)
 	}
 	delete(proxyHealthByIndex, id)
@@ -772,6 +776,12 @@ func TakeProxyBandwidthDeltas() (billable, moved uint64) {
 	defer proxyHealthMu.Unlock()
 	billable, moved = proxyRetiredBillable, proxyRetiredMoved
 	proxyRetiredBillable, proxyRetiredMoved = 0, 0
+	for _, bw := range proxyRetiredBandwidth {
+		b, m := takeProxyBandwidthDeltaLocked(bw)
+		billable += b
+		moved += m
+	}
+	proxyRetiredBandwidth = nil
 	for _, h := range proxyHealthByIndex {
 		b, m := takeProxyBandwidthDeltaLocked(h.bw)
 		billable += b
@@ -1192,6 +1202,7 @@ func ResetProxyHealthForTesting() {
 	proxyHealthByKey = map[string]*proxyHealth{}
 	proxyRetiredBillable = 0
 	proxyRetiredMoved = 0
+	proxyRetiredBandwidth = nil
 	proxyLifetimeRecovered = 0
 	proxyLifetimeLost = 0
 	proxyBaselineSet = false
@@ -1251,6 +1262,13 @@ func UnregisterProxyByKey(key string) {
 	h, ok := proxyHealthByKey[key]
 	if !ok {
 		return
+	}
+	foldProxyBandwidthLocked(h.key, h.bw)
+	b, m := takeProxyBandwidthDeltaLocked(h.bw)
+	proxyRetiredBillable += b
+	proxyRetiredMoved += m
+	if h.bw != nil {
+		proxyRetiredBandwidth = append(proxyRetiredBandwidth, h.bw)
 	}
 	retireProxyV6Locked(h.bw)
 	delete(proxyHealthByKey, key)
