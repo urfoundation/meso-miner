@@ -283,6 +283,11 @@ func loadClientIdentityTracker(path string, now time.Time) (*clientIdentityTrack
 	if err != nil {
 		return nil, err
 	}
+	if generationErr != nil || parsed.resetVersion > g.ResetVersion {
+		if err := writeClientIdentityGeneration(path, clientIdentityGeneration{ResetVersion: parsed.resetVersion, Since: parsed.since}); err != nil {
+			return nil, err
+		}
+	}
 	t.lastDiskHash = hash
 	t.hasDiskHash = true
 	t.installInitial(parsed, now)
