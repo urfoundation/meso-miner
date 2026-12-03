@@ -59,10 +59,11 @@ const (
 )
 
 type clientIdentityData struct {
-	Version int                  `json:"version"`
-	Salt    string               `json:"salt"`
-	Since   time.Time            `json:"since"`
-	Clients map[string]time.Time `json:"clients"`
+	Version      int                  `json:"version"`
+	Salt         string               `json:"salt"`
+	Since        time.Time            `json:"since"`
+	ResetVersion uint64               `json:"reset_version,omitempty"`
+	Clients      map[string]time.Time `json:"clients"`
 }
 
 type clientIdentityCounts struct {
@@ -137,6 +138,14 @@ func loadClientIdentityTracker(path string, now time.Time) (*clientIdentityTrack
 }
 
 func (t *clientIdentityTracker) installInitial() {
+	// A reset recorded before this process started rejects anything at or
+	// before its boundary. Legacy files carry no reset_version, so since is
+	// left advisory for them.
+	if t.data.ResetVersion > 0 {
+		for i := range t.shards {
+			t.shards[i].resetCutoff = t.data.Since
+		}
+	}
 	for key, at := range t.data.Clients {
 		shard := &t.shards[identityShard(key)]
 		if shard.clients == nil {
@@ -302,6 +311,8 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 	t.mu.RLock()
 	data := t.data
 	t.mu.RUnlock()
+	localResetVersion := data.ResetVersion
+	nextResetVersion := localResetVersion + 1
 	var kept map[string]time.Time
 	if t.path != "" {
 		unlock, err := acquirePendingOverridesLock(t.path)
@@ -313,7 +324,9 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 		if err != nil {
 			return err
 		}
+		nextResetVersion = max(data.ResetVersion, localResetVersion) + 1
 		data.Since = now
+		data.ResetVersion = nextResetVersion
 		// Apply the cutoff instead of dropping the whole map: a peer may have
 		// recorded activity newer than the reset time.
 		for key, at := range data.Clients {
@@ -353,6 +366,7 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 		shard.mu.Unlock()
 	}
 	data.Since = now
+	data.ResetVersion = nextResetVersion
 	data.Clients = nil
 	t.data = data
 	t.generation.Add(1)
@@ -409,6 +423,23 @@ func (t *clientIdentityTracker) Flush() error {
 	return err
 }
 
+// compareClientResetGeneration reports whether the on-disk store carries a
+// reset newer than the local one. Legacy files written before reset_version
+// existed order their resets by since; once either side has a version, the
+// version alone decides, so a backwards clock step cannot reorder two resets.
+func compareClientResetGeneration(localVer, diskVer uint64, localSince, diskSince time.Time) (advanced bool, err error) {
+	if localVer == 0 && diskVer == 0 {
+		if localSince.After(diskSince) {
+			return false, fmt.Errorf("client identity store reset timestamp moved backwards")
+		}
+		return diskSince.After(localSince), nil
+	}
+	if diskVer < localVer {
+		return false, fmt.Errorf("client identity store reset version moved backwards")
+	}
+	return diskVer > localVer, nil
+}
+
 // reconcileFromDiskLocked picks up peer changes without writing anything back.
 // The caller holds flushMu.
 func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
@@ -432,16 +463,18 @@ func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
 	t.mu.RLock()
 	localSalt := t.data.Salt
 	localSince := t.data.Since
+	localResetVersion := t.data.ResetVersion
 	t.mu.RUnlock()
 	if disk.Salt != localSalt {
 		return fmt.Errorf("client identity store salt changed")
 	}
-	if localSince.After(disk.Since) {
-		return fmt.Errorf("client identity store reset timestamp moved backwards")
+	resetAdvanced, err := compareClientResetGeneration(localResetVersion, disk.ResetVersion, localSince, disk.Since)
+	if err != nil {
+		return err
 	}
 	t.lastDiskHash = diskHash
 	t.hasDiskHash = true
-	t.applyDiskLocked(disk, localSince)
+	t.applyDiskLocked(disk, resetAdvanced)
 	return nil
 }
 
@@ -463,10 +496,11 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 	if disk.Salt != local.Salt {
 		return false, fmt.Errorf("client identity store salt changed")
 	}
-	if local.Since.After(disk.Since) {
-		return false, fmt.Errorf("client identity store reset timestamp moved backwards")
+	resetAdvanced, err := compareClientResetGeneration(local.ResetVersion, disk.ResetVersion, local.Since, disk.Since)
+	if err != nil {
+		return false, err
 	}
-	mergeClientIdentityData(&disk, local, local.Since.Before(disk.Since))
+	mergeClientIdentityData(&disk, local, resetAdvanced)
 	written := generation != t.persistedGeneration
 	if written {
 		diskHash, err := writeClientIdentityData(t.path, disk)
@@ -478,31 +512,31 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 		t.hasDiskHash = true
 	}
 	t.lastFlush = now
-	t.applyDiskLocked(disk, local.Since)
+	t.applyDiskLocked(disk, resetAdvanced)
 	return written, nil
 }
 
 // applyDiskLocked folds the on-disk view into the shards one at a time,
 // preserving traffic received during disk I/O. The metadata lock prevents
 // reset from changing the epoch mid-reconcile.
-func (t *clientIdentityTracker) applyDiskLocked(disk clientIdentityData, localSince time.Time) {
+func (t *clientIdentityTracker) applyDiskLocked(disk clientIdentityData, resetAdvanced bool) {
 	t.mu.Lock()
-	oldSince := t.data.Since
 	t.data.Since = disk.Since
+	t.data.ResetVersion = disk.ResetVersion
 	t.mu.Unlock()
 	for i := range t.shards {
 		shard := &t.shards[i]
 		shard.mu.Lock()
-		if oldSince.Before(disk.Since) {
+		if resetAdvanced {
 			t.promotePendingLocked(shard)
 			for key, at := range shard.clients {
 				if !at.After(disk.Since) {
 					delete(shard.clients, key)
 				}
 			}
-			if disk.Since.After(shard.resetCutoff) {
-				shard.resetCutoff = disk.Since
-			}
+			// The advanced reset is newer in reset order even if its wall
+			// clock reads earlier, so its boundary is authoritative.
+			shard.resetCutoff = disk.Since
 			shard.keys = nil
 		}
 		shard.mu.Unlock()
