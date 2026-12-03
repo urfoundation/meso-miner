@@ -222,6 +222,54 @@ func (lm *lifetimeMetrics) Flush() {
 // writeLocked performs the atomic temp+rename write. Caller holds mu.
 func (lm *lifetimeMetrics) writeLocked() error { return lm.writeMergedLocked(false) }
 
+// writeLifetimeMetricsFile writes blob through a synced temp file in the same
+// directory, renames it over path and syncs the directory. The file sync makes
+// the bytes durable before the rename and the directory sync makes the rename
+// durable, so a power loss cannot leave a half-written store or revive the
+// pre-rename one.
+func writeLifetimeMetricsFile(path string, blob []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".lifetime-metrics-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	if _, err := f.Write(blob); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	lifetimeMetricsSyncDir(dir)
+	return nil
+}
+
+var lifetimeMetricsSyncDir = syncDirBestEffort
+
+// syncDirBestEffort flushes the directory entry after a rename. Errors are
+// ignored because the rename has already succeeded and directory sync is
+// unsupported on Windows.
+func syncDirBestEffort(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	defer d.Close()
+	_ = d.Sync()
+}
+
 func (lm *lifetimeMetrics) totalsLocked() [8]uint64 {
 	return [8]uint64{lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny, lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes}
 }
@@ -298,11 +346,7 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	if err != nil {
 		return err
 	}
-	tmp := lm.path + ".tmp"
-	if err := os.WriteFile(tmp, blob, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, lm.path); err != nil {
+	if err := writeLifetimeMetricsFile(lm.path, blob); err != nil {
 		return err
 	}
 	lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
