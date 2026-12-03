@@ -283,11 +283,6 @@ func loadClientIdentityTracker(path string, now time.Time) (*clientIdentityTrack
 	if err != nil {
 		return nil, err
 	}
-	if generationErr != nil || parsed.resetVersion > g.ResetVersion {
-		if err := writeClientIdentityGeneration(path, clientIdentityGeneration{ResetVersion: parsed.resetVersion, Since: parsed.since}); err != nil {
-			return nil, err
-		}
-	}
 	t.lastDiskHash = hash
 	t.hasDiskHash = true
 	t.installInitial(parsed, now)
@@ -792,6 +787,14 @@ func (t *clientIdentityTracker) syncIdentityLocked(now time.Time, flush bool) (b
 		}
 	}
 	if rebuild {
+		if !missing && os.IsNotExist(genErr) && localResetVersion == 0 {
+			if err := t.recoverCorruptLocked(); err != nil {
+				return false, err
+			}
+			t.clearFlushedDirty(deltas)
+			t.lastFlush = now
+			return true, nil
+		}
 		if genErr != nil {
 			return false, fmt.Errorf("client identity store unavailable; cannot establish reset generation: %w", genErr)
 		}
