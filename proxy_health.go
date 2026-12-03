@@ -122,8 +122,9 @@ var natClientObserver struct {
 
 // SetNATClientObserver sets the observer for NAT source session activity.
 // The callback runs synchronously on the packet path, so it must be fast and
-// must not re-enter the NAT buffer. Passing nil disables future observations;
-// a callback already in flight may still complete.
+// must not re-enter the NAT buffer or call SetNATClientObserver. Passing nil
+// stops future observations and waits for any callbacks already in flight to
+// finish before returning.
 func SetNATClientObserver(fn func(Id, time.Time)) {
 	natClientObserver.Lock()
 	natClientObserver.fn = fn
@@ -131,10 +132,11 @@ func SetNATClientObserver(fn func(Id, time.Time)) {
 }
 
 func observeNATClient(id Id, at time.Time) {
+	// The read lock is held across the callback so a nil set, which takes the
+	// write lock, cannot return while a callback still runs.
 	natClientObserver.RLock()
-	fn := natClientObserver.fn
-	natClientObserver.RUnlock()
-	if fn != nil {
+	defer natClientObserver.RUnlock()
+	if fn := natClientObserver.fn; fn != nil {
 		fn(id, at)
 	}
 }
