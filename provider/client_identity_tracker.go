@@ -558,7 +558,20 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 			err = nil
 		}
 		if err != nil {
-			return err
+			var pathErr *os.PathError
+			if errors.As(err, &pathErr) {
+				return err
+			}
+			if err := t.recoverCorruptLocked(); err != nil {
+				return err
+			}
+			disk, _, err = readClientIdentityFile(t.path)
+			if err != nil {
+				return err
+			}
+		}
+		if disk.saltHex != t.saltHex {
+			return fmt.Errorf("client identity store salt changed")
 		}
 		nextResetVersion = max(disk.resetVersion, t.resetVersion.Load()) + 1
 		disk.since = nowUTC
@@ -697,6 +710,9 @@ func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
 	defer unlock()
 
 	raw, err := os.ReadFile(t.path)
+	if os.IsNotExist(err) {
+		return t.rewriteFromMemoryLocked()
+	}
 	if err != nil {
 		return err
 	}
@@ -706,7 +722,7 @@ func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
 	}
 	disk, err := parseClientIdentityBytes(raw)
 	if err != nil {
-		return err
+		return t.recoverCorruptLocked()
 	}
 	if disk.saltHex != t.saltHex {
 		return fmt.Errorf("client identity store salt changed")
@@ -772,7 +788,12 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 
 	disk, err := parseClientIdentityBytes(raw)
 	if err != nil {
-		return false, err
+		if err := t.recoverCorruptLocked(); err != nil {
+			return false, err
+		}
+		t.clearFlushedDirty(deltas)
+		t.lastFlush = now
+		return true, nil
 	}
 	if disk.saltHex != t.saltHex {
 		return false, fmt.Errorf("client identity store salt changed")
@@ -808,6 +829,15 @@ func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
 		t.reconcileShardsLocked(disk, resetAdvanced)
 	}
 	return diskModified, nil
+}
+
+// recoverCorruptLocked keeps the damaged file and restores the live snapshot.
+func (t *clientIdentityTracker) recoverCorruptLocked() error {
+	if err := os.Rename(t.path, t.path+".corrupt"); err != nil {
+		return err
+	}
+	tlog("[clients] client identity store was corrupt; restoring live history\n")
+	return t.rewriteFromMemoryLocked()
 }
 
 // rewriteFromMemoryLocked writes the whole in-memory set back to a store file

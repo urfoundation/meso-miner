@@ -89,3 +89,32 @@ func TestClientIdentityTrackerRecoversFromMissingStore(t *testing.T) {
 		t.Fatalf("lifetime after reset = %d, want 0", got)
 	}
 }
+
+func TestClientIdentityTrackerRecoversLiveCorruption(t *testing.T) {
+	now := time.Unix(1000000, 0).UTC()
+	path := filepath.Join(t.TempDir(), "identities.json")
+	tr, err := loadClientIdentityTracker(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.Observe(connect.Id{1}, now)
+	if err := tr.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadClientIdentityTracker(path, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Snapshot(now).Lifetime; got != 1 || reloaded.saltHex != tr.saltHex {
+		t.Fatalf("recovered count = %d, salt matches = %v", got, reloaded.saltHex == tr.saltHex)
+	}
+	if b, err := os.ReadFile(path + ".corrupt"); err != nil || string(b) != "broken" {
+		t.Fatalf("quarantine = %q, %v", b, err)
+	}
+}
