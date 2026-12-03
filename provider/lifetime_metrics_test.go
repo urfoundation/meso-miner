@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -453,12 +454,12 @@ func TestWriteLifetimeMetricsFileSyncsParentDirAfterRename(t *testing.T) {
 	var syncedDir string
 	var fileExistedAtSync bool
 	orig := lifetimeMetricsSyncDir
-	lifetimeMetricsSyncDir = func(d string) {
+	lifetimeMetricsSyncDir = func(d string) error {
 		syncedDir = d
 		if raw, err := os.ReadFile(path); err == nil && string(raw) == string(payload) {
 			fileExistedAtSync = true
 		}
-		orig(d)
+		return orig(d)
 	}
 	t.Cleanup(func() { lifetimeMetricsSyncDir = orig })
 
@@ -508,5 +509,16 @@ func TestLifetimeResetTrafficReanchorsOnce(t *testing.T) {
 	stale.trafficMu.Unlock()
 	if reanchorCalls != 1 {
 		t.Fatalf("syncTrafficEpoch reanchored again after local reset: calls=%d, want 1", reanchorCalls)
+	}
+}
+
+func TestLifetimeResetDirectorySyncFailure(t *testing.T) {
+	lm := loadLifetimeMetrics(filepath.Join(t.TempDir(), "metrics.json"))
+	original := lifetimeMetricsSyncDir
+	expected := errors.New("directory sync failed")
+	lifetimeMetricsSyncDir = func(string) error { return expected }
+	t.Cleanup(func() { lifetimeMetricsSyncDir = original })
+	if err := lm.ResetTraffic(); !errors.Is(err, expected) {
+		t.Fatalf("reset error = %v, want %v", err, expected)
 	}
 }

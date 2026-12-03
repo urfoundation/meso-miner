@@ -275,22 +275,19 @@ func writeLifetimeMetricsFile(path string, blob []byte) error {
 	if err := os.Rename(name, path); err != nil {
 		return err
 	}
-	lifetimeMetricsSyncDir(dir)
-	return nil
+	return lifetimeMetricsSyncDir(dir)
 }
 
-var lifetimeMetricsSyncDir = syncDirBestEffort
+var lifetimeMetricsSyncDir = syncLifetimeDir
 
-// syncDirBestEffort flushes the directory entry after a rename. Errors are
-// ignored because the rename has already succeeded and directory sync is
-// unsupported on Windows.
-func syncDirBestEffort(dir string) {
+// syncLifetimeDir flushes the directory entry after a rename.
+func syncLifetimeDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
-		return
+		return err
 	}
 	defer d.Close()
-	_ = d.Sync()
+	return d.Sync()
 }
 
 func (lm *lifetimeMetrics) totalsLocked() [8]uint64 {
