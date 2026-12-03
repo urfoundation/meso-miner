@@ -313,8 +313,13 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 		return err
 	}
 	defer release()
+	wasUncertain := lm.uncertainCommit
 	if err := lm.syncUncertainLocked(); err != nil {
 		return err
+	}
+	// A committed rename only needs its durability retry when no totals changed.
+	if wasUncertain && !reset && lm.totalsLocked() == lm.committed {
+		return nil
 	}
 	disk := loadLifetimeMetrics(lm.path)
 	local := lm.totalsLocked()
