@@ -51,6 +51,12 @@ type lifetimeMetrics struct {
 	Since       time.Time `json:"since,omitempty"`
 	SinceApprox bool      `json:"since_approx,omitempty"`
 
+	// TrafficSince dates the traffic totals alone. A traffic reset restarts
+	// them while the counters above keep counting, so they need their own
+	// start rather than borrowing Since.
+	TrafficSince       time.Time `json:"traffic_since,omitempty"`
+	TrafficSinceApprox bool      `json:"traffic_since_approx,omitempty"`
+
 	path            string
 	dirty           bool
 	committed       [8]uint64
@@ -79,7 +85,8 @@ func lifetimeMetricsPath() string {
 // unreadable — a corrupt file resets counters rather than blocking the
 // provider; these are operator-visible stats, not consensus state).
 func loadLifetimeMetrics(path string) *lifetimeMetrics {
-	lm := &lifetimeMetrics{path: path, flushEvery: 30 * time.Second, lastFlush: time.Now(), Since: time.Now()}
+	now := time.Now()
+	lm := &lifetimeMetrics{path: path, flushEvery: 30 * time.Second, lastFlush: now, Since: now, TrafficSince: now}
 	if path == "" {
 		return lm
 	}
@@ -128,6 +135,13 @@ func loadLifetimeMetrics(path string) *lifetimeMetrics {
 		// date while the totals stay put.
 		lm.dirty = true
 	}
+	// Traffic totals have their own start, which a traffic reset moves. A
+	// store written before the field existed has them starting with the rest.
+	if trafficSince, perr := time.Parse(time.RFC3339, persisted.TrafficSince); perr == nil && !trafficSince.IsZero() {
+		lm.TrafficSince, lm.TrafficSinceApprox = trafficSince, persisted.TrafficApprox
+	} else {
+		lm.TrafficSince, lm.TrafficSinceApprox = lm.Since, lm.SinceApprox
+	}
 	// Anchor the flush throttle to the last real save (not boot time), so a
 	// quick restart doesn't delay the first persistence of new deltas by a
 	// full throttle window after an already-stale file.
@@ -144,6 +158,14 @@ func (lm *lifetimeMetrics) Started() (since time.Time, approx bool) {
 	lm.mu.Lock()
 	defer lm.mu.Unlock()
 	return lm.Since, lm.SinceApprox
+}
+
+// TrafficStarted reports when the current traffic totals began. A traffic
+// reset restarts it; the counters that the reset leaves alone keep Since.
+func (lm *lifetimeMetrics) TrafficStarted() (since time.Time, approx bool) {
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	return lm.TrafficSince, lm.TrafficSinceApprox
 }
 
 // sinceLabel renders a start time for an operator-facing log line, e.g.
@@ -309,12 +331,19 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	// Preserve the existing start date when another process created the file.
 	if disk.exists {
 		lm.Since, lm.SinceApprox = disk.Since, disk.SinceApprox
+		if !reset {
+			lm.TrafficSince, lm.TrafficSinceApprox = disk.TrafficSince, disk.TrafficSinceApprox
+		}
 	}
 	// A zero Since must stay empty: time.Time marshals its zero value as
 	// year 1, which would come back as an exact start on the next load.
 	sinceValue := ""
 	if !lm.Since.IsZero() {
 		sinceValue = lm.Since.UTC().Format(time.RFC3339)
+	}
+	trafficSinceValue := ""
+	if !lm.TrafficSince.IsZero() {
+		trafficSinceValue = lm.TrafficSince.UTC().Format(time.RFC3339)
 	}
 	blob, err := json.MarshalIndent(struct {
 		PQEOpens      uint64 `json:"pqe_opens"`
@@ -329,6 +358,8 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 		SavedAt       string `json:"saved_at"`
 		Since         string `json:"since,omitempty"`
 		SinceApprox   bool   `json:"since_approx,omitempty"`
+		TrafficSince  string `json:"traffic_since,omitempty"`
+		TrafficApprox bool   `json:"traffic_since_approx,omitempty"`
 	}{
 		PQEOpens:      merged[0],
 		ClasOpens:     merged[1],
@@ -342,6 +373,8 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 		SavedAt:       time.Now().UTC().Format(time.RFC3339),
 		Since:         sinceValue,
 		SinceApprox:   lm.SinceApprox,
+		TrafficSince:  trafficSinceValue,
+		TrafficApprox: lm.TrafficSinceApprox,
 	}, "", " ")
 	if err != nil {
 		return err
@@ -423,7 +456,12 @@ func (lm *lifetimeMetrics) ResetTraffic() error {
 	if lm.path == "" {
 		return os.ErrInvalid
 	}
+	// The traffic period starts over at the reset, so the log can date the
+	// new totals. The other counters keep their own start.
+	prevTrafficSince, prevTrafficApprox := lm.TrafficSince, lm.TrafficSinceApprox
+	lm.TrafficSince, lm.TrafficSinceApprox = time.Now().UTC(), false
 	if err := lm.writeMergedLocked(true); err != nil {
+		lm.TrafficSince, lm.TrafficSinceApprox = prevTrafficSince, prevTrafficApprox
 		return err
 	}
 	lm.dirty = false
