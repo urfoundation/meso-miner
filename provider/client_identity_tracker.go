@@ -69,6 +69,9 @@ type clientIdentityPublished struct {
 
 type clientIdentityTracker struct {
 	flushMu         sync.Mutex
+	promoteOnce     sync.Once
+	promoteGate     chan struct{}
+	promoteTestHook func()
 	path            string
 	salt            [32]byte // immutable after load
 	saltHex         string   // immutable after load
@@ -379,8 +382,11 @@ func (t *clientIdentityTracker) Observe(id connect.Id, at time.Time) {
 	}
 	if entry.epoch != epoch || atNano > entry.lastNano {
 		entry.lastNano = atNano
-		if entry.epoch != epoch || atNano > entry.latestNano {
+		if atNano > entry.latestNano {
 			entry.latestNano = atNano
+		}
+		if entry.latestNano > entry.lastNano {
+			t.hasPendingCache.Store(true)
 		}
 		entry.epoch = epoch
 	}
@@ -430,6 +436,9 @@ func (t *clientIdentityTracker) recordDigest(digest [32]byte, atNano int64, epoc
 }
 
 func (t *clientIdentityTracker) promotePendingCache() {
+	t.promoteOnce.Do(func() { t.promoteGate = make(chan struct{}, 1) })
+	t.promoteGate <- struct{}{}
+	defer func() { <-t.promoteGate }()
 	if !t.hasPendingCache.Swap(false) {
 		return
 	}
@@ -449,6 +458,9 @@ func (t *clientIdentityTracker) promotePendingCache() {
 			}
 		}
 		idShard.keysMu.Unlock()
+	}
+	if len(pending) > 0 && t.promoteTestHook != nil {
+		t.promoteTestHook()
 	}
 	for _, item := range pending {
 		t.recordDigest(item.digest, item.atNano, epoch)
