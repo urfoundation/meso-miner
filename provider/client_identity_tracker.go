@@ -45,8 +45,9 @@ type clientIdentityTracker struct {
 }
 
 type clientIdentityCacheEntry struct {
-	key  string
-	last time.Time
+	key     string
+	last    time.Time // last timestamp folded into shard.clients
+	pending time.Time // newest timestamp held back by the observation throttle
 }
 
 const (
@@ -166,10 +167,17 @@ func (t *clientIdentityTracker) Observe(id connect.Id, at time.Time) {
 	}
 	entry, ok := shard.keys[id]
 	if ok && !at.Before(entry.last) && at.Sub(entry.last) < clientIdentityObservationInterval {
+		// Throttled. Keep the newest timestamp so a client whose last packet
+		// falls inside the interval still refreshes its rolling windows.
+		if at.After(entry.pending) {
+			entry.pending = at
+			shard.keys[id] = entry
+		}
 		return
 	}
 	if !ok {
 		if len(shard.keys) >= clientIdentityCacheLimit {
+			t.promotePendingLocked(shard)
 			clear(shard.keys)
 		}
 		entry.key = hex.EncodeToString(digest)
@@ -187,7 +195,41 @@ func (t *clientIdentityTracker) Observe(id connect.Id, at time.Time) {
 	}
 }
 
+// promotePendingLocked folds throttled timestamps into the shard client map.
+// The caller holds shard.mu and is responsible for the generation bump.
+func (t *clientIdentityTracker) promotePendingLocked(shard *clientIdentityShard) bool {
+	changed := false
+	for id, entry := range shard.keys {
+		if !entry.pending.After(entry.last) {
+			continue
+		}
+		if shard.clients == nil {
+			shard.clients = make(map[string]time.Time)
+		}
+		if prev, ok := shard.clients[entry.key]; !ok || entry.pending.After(prev) {
+			shard.clients[entry.key] = entry.pending
+			changed = true
+		}
+		entry.last = entry.pending
+		shard.keys[id] = entry
+	}
+	return changed
+}
+
+func (t *clientIdentityTracker) promotePending() {
+	for i := range t.shards {
+		shard := &t.shards[i]
+		shard.mu.Lock()
+		changed := t.promotePendingLocked(shard)
+		shard.mu.Unlock()
+		if changed {
+			t.generation.Add(1)
+		}
+	}
+}
+
 func (t *clientIdentityTracker) Snapshot(now time.Time) clientIdentityCounts {
+	t.promotePending()
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	out := clientIdentityCounts{Since: t.data.Since}
@@ -274,6 +316,7 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 	for i := range t.shards {
 		shard := &t.shards[i]
 		shard.mu.Lock()
+		t.promotePendingLocked(shard)
 		for key, at := range shard.clients {
 			if !at.After(now) {
 				delete(shard.clients, key)
@@ -378,6 +421,7 @@ func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
 // flushLocked merges uncommitted local observations into the store and rewrites
 // it. The caller holds flushMu.
 func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
+	t.promotePending()
 	generation := t.generation.Load()
 	local := t.copyData()
 	unlock, err := acquirePendingOverridesLock(t.path)
@@ -423,6 +467,7 @@ func (t *clientIdentityTracker) applyDiskLocked(disk clientIdentityData, localSi
 		shard := &t.shards[i]
 		shard.mu.Lock()
 		if oldSince.Before(disk.Since) {
+			t.promotePendingLocked(shard)
 			for key, at := range shard.clients {
 				if !at.After(disk.Since) {
 					delete(shard.clients, key)

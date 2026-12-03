@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -222,6 +224,75 @@ func TestClientIdentityCacheBoundAndThrottle(t *testing.T) {
 			t.Fatal("cache exceeded shard limit")
 		}
 	}
+}
+
+func TestClientIdentityThrottlePreservesLatestTimestamp(t *testing.T) {
+	t0 := time.Unix(2000000, 0).UTC()
+	path := filepath.Join(t.TempDir(), "clients.json")
+	tr, err := loadClientIdentityTracker(path, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := connect.Id{1}
+	tr.Observe(id, t0)
+	tr.Observe(id, t0.Add(900*time.Millisecond))
+	if got := tr.generation.Load(); got != 1 {
+		t.Fatalf("throttled observation unexpectedly bumped generation: %d", got)
+	}
+	// An older timestamp arriving later must not regress the 900ms timestamp.
+	tr.Observe(id, t0.Add(400*time.Millisecond))
+
+	if got := tr.Snapshot(t0.Add(time.Hour + 500*time.Millisecond)); got.Hour != 1 || got.Day != 1 {
+		t.Fatalf("at +1h500ms: got %+v, want Hour=1 Day=1", got)
+	}
+	if got := tr.Snapshot(t0.Add(time.Hour + 900*time.Millisecond)); got.Hour != 0 || got.Day != 1 {
+		t.Fatalf("at +1h900ms: got %+v, want Hour=0 Day=1", got)
+	}
+	if got := tr.Snapshot(t0.Add(24*time.Hour + 500*time.Millisecond)); got.Hour != 0 || got.Day != 1 {
+		t.Fatalf("at +24h500ms: got %+v, want Hour=0 Day=1", got)
+	}
+	if got := tr.Snapshot(t0.Add(24*time.Hour + 900*time.Millisecond)); got.Hour != 0 || got.Day != 0 {
+		t.Fatalf("at +24h900ms: got %+v, want Hour=0 Day=0", got)
+	}
+
+	// Evicting the cache shard and flushing without an intervening Snapshot
+	// must still persist the throttled 900ms timestamp.
+	id2 := connect.Id{2}
+	tr.Observe(id2, t0)
+	tr.Observe(id2, t0.Add(900*time.Millisecond))
+	shardIndex := clientIdentityShardIndexOf(tr, id2)
+	fillers := 0
+	for i := 0; fillers < clientIdentityCacheLimit; i++ {
+		var filler connect.Id
+		filler[0] = 0xf0
+		filler[1] = byte(i)
+		filler[2] = byte(i >> 8)
+		filler[3] = 9
+		if clientIdentityShardIndexOf(tr, filler) != shardIndex {
+			continue
+		}
+		tr.Observe(filler, t0)
+		fillers++
+	}
+	if err := tr.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := loadClientIdentityTracker(path, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Snapshot(t0.Add(time.Hour + 500*time.Millisecond)); got.Hour != 2 {
+		t.Fatalf("reloaded at +1h500ms: got %+v, want Hour=2 (id and id2)", got)
+	}
+}
+
+// clientIdentityShardIndexOf reports which digest shard an id hashes to.
+func clientIdentityShardIndexOf(tr *clientIdentityTracker, id connect.Id) byte {
+	salt, _ := hex.DecodeString(tr.data.Salt)
+	h := sha256.New()
+	h.Write(salt)
+	h.Write(id[:])
+	return h.Sum(nil)[0]
 }
 
 func BenchmarkClientIdentitySnapshot(b *testing.B) {
