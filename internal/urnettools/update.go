@@ -2153,7 +2153,7 @@ func rewriteUnitContentToSimple(content string) (string, bool) {
 		if !ok {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(key), "Type") && strings.EqualFold(strings.TrimSpace(val), "notify") {
+		if strings.EqualFold(strings.TrimSpace(key), "Type") && (strings.EqualFold(strings.TrimSpace(val), "notify") || strings.EqualFold(strings.TrimSpace(val), "notify-reload")) {
 			lines[i] = "Type=simple"
 			changed = true
 		}
