@@ -463,7 +463,7 @@ func TestWriteLifetimeMetricsFileSyncsParentDirAfterRename(t *testing.T) {
 	}
 	t.Cleanup(func() { lifetimeMetricsSyncDir = orig })
 
-	if err := writeLifetimeMetricsFile(path, payload); err != nil {
+	if _, err := writeLifetimeMetricsFile(path, payload); err != nil {
 		t.Fatal(err)
 	}
 	if syncedDir != dir {
