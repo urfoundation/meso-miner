@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/connect/internal/tui"
 )
 
@@ -40,6 +41,26 @@ func TestTopProxiesPanelSizeFollowsThePool(t *testing.T) {
 	clock := &fakeClock{t: topBase}
 	if got := newTestModel(tui.DefaultTheme(), topProviders(1), clock).proxiesRows(); got != topProxiesRows {
 		t.Errorf("no data: %d rows", got)
+	}
+}
+
+func TestTopCompactPoolStaysCompactWithCoverage(t *testing.T) {
+	m := modelWithProxies(t, 3, 0, 0, 0)
+	m.snap.Proxies.UDP = &SnapshotProxyUDP{OK: 3}
+	m.proxyCells = makeProxyCells(repeatState(connect.ProxyCellUp, 3))
+	wantP := m.proxiesRows()
+	if wantP <= topProxiesCompactRows {
+		t.Fatalf("pool of 3 with a UDP row: %d rows, want more than the bare compact panel", wantP)
+	}
+	dProxies, dEvents := m.leftDividerRows(40)
+	if got := dEvents - dProxies; got != wantP {
+		t.Fatalf("proxies band = %d rows, want %d: a compact pool must not grow to the grid for a coverage row", got, wantP)
+	}
+	// A pool above the compact cap still expands to the grid.
+	m = modelWithProxies(t, 4, 0, 0, 0)
+	m.proxyCells = makeProxyCells(repeatState(connect.ProxyCellUp, 4))
+	if dProxies, dEvents := m.leftDividerRows(40); dEvents-dProxies <= topProxiesCompactRows+1 {
+		t.Fatalf("pool of 4: proxies band = %d rows, want the grid", dEvents-dProxies)
 	}
 }
 

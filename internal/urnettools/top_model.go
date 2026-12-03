@@ -500,6 +500,7 @@ func (m *topModel) applyProxyScan(gen int, resp controlResponse, err error, menu
 	noteMenu := menu.session != 0 && m.menu && m.menuSession == menu.session && m.menuSel == menu.sel
 	if err != nil {
 		msg := "proxy scan: " + err.Error()
+		m.setNotice(msg)
 		m.addEvent(m.now(), msg, topBad)
 		if noteMenu {
 			m.menuNote = msg
@@ -512,6 +513,7 @@ func (m *topModel) applyProxyScan(gen int, resp controlResponse, err error, menu
 			reason = "failed"
 		}
 		msg := "proxy scan: " + reason
+		m.setNotice(msg)
 		m.addEvent(m.now(), msg, topWarn)
 		if noteMenu {
 			m.menuNote = msg
@@ -519,6 +521,7 @@ func (m *topModel) applyProxyScan(gen int, resp controlResponse, err error, menu
 		return
 	}
 	msg := "proxy scan " + resp.Value
+	m.setNotice(msg)
 	m.addEvent(m.now(), msg, topInfo)
 	if noteMenu {
 		m.menuNote = msg
