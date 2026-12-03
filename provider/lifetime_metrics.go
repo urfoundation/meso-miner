@@ -428,6 +428,9 @@ func (lm *lifetimeMetrics) ResetTraffic() error {
 	}
 	lm.dirty = false
 	lm.lastFlush = time.Now()
+	// The reset callback below reanchors the live proxy baselines, so a
+	// pending reanchor would only drop bytes received after this point.
+	lm.trafficReanchor = false
 	if lm.resetTrafficBaseline != nil {
 		lm.resetTrafficBaseline()
 	}
