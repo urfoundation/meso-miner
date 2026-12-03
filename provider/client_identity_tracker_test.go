@@ -1,8 +1,6 @@
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -216,7 +214,7 @@ func TestClientIdentityCacheBoundAndThrottle(t *testing.T) {
 	shardIndex := clientIdentityShardIndexOf(tr, id)
 	for i, added := 0, 0; added < clientIdentityCacheLimit+1; i++ {
 		var next connect.Id
-		next[0] = 0xf0
+		next[0] = shardIndex
 		next[1] = byte(i)
 		next[2] = byte(i >> 8)
 		next[3] = 2
@@ -277,7 +275,7 @@ func TestClientIdentityThrottlePreservesLatestTimestamp(t *testing.T) {
 	fillers := 0
 	for i := 0; fillers < clientIdentityCacheLimit; i++ {
 		var filler connect.Id
-		filler[0] = 0xf0
+		filler[0] = shardIndex
 		filler[1] = byte(i)
 		filler[2] = byte(i >> 8)
 		filler[3] = 9
@@ -301,11 +299,7 @@ func TestClientIdentityThrottlePreservesLatestTimestamp(t *testing.T) {
 
 // clientIdentityShardIndexOf reports which digest shard an id hashes to.
 func clientIdentityShardIndexOf(tr *clientIdentityTracker, id connect.Id) byte {
-	salt, _ := hex.DecodeString(tr.data.Salt)
-	h := sha256.New()
-	h.Write(salt)
-	h.Write(id[:])
-	return h.Sum(nil)[0]
+	return idCacheShardIndex(id)
 }
 
 func BenchmarkClientIdentitySnapshot(b *testing.B) {
@@ -342,7 +336,7 @@ func BenchmarkClientIdentityCopy(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_ = tr.copyData()
+		_ = tr.collectDirty()
 	}
 }
 

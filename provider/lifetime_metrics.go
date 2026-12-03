@@ -107,6 +107,8 @@ func loadLifetimeMetrics(path string) *lifetimeMetrics {
 		SavedAt       string `json:"saved_at"`
 		Since         string `json:"since"`
 		SinceApprox   bool   `json:"since_approx"`
+		TrafficSince  string `json:"traffic_since"`
+		TrafficApprox bool   `json:"traffic_since_approx"`
 	}
 	if json.Unmarshal(data, &persisted) != nil {
 		return lm

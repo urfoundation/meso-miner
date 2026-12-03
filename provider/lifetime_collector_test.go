@@ -314,7 +314,7 @@ func TestLifetimeCollectorLogsAtMostOncePerMinute(t *testing.T) {
 
 	var sampleErr error
 	out := captureOutput(t, func() {
-		go runLifetimeCollectorWithDone(ctx, ticks, nowFn, done)
+		go runLifetimeCollectorWithDone(ctx, ticks, nil, nowFn, done)
 		// Two minutes of ten-second samples, with fresh bytes before each one
 		// so every tick changes the lifetime totals. Each tick is waited for
 		// before the next timestamp is set, so the collector cannot read a

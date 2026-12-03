@@ -292,7 +292,7 @@ func runTop(ctx context.Context, scr tcellui.Screen, m *topModel, src topSource,
 			res.linger = collectTopLinger(providers, previous, time.Now(), statusLingerApplicable, statusLingerCheckFn)
 		}()
 	}
-	dispatchProxyScan := func(gen int, sockPath string, menu topScanMenu) {
+	dispatchProxyScan := func(gen int, sockPath string, menu topMenuReply) {
 		go func() {
 			res := topResult{gen: gen, isProxyScan: true, scanMenu: menu}
 			defer func() {
