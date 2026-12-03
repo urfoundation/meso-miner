@@ -126,7 +126,9 @@ docker exec -it urfix urnet-tools proxy remove-dead
 > 1. 💀 **Dead Proxies:** Proxies that have *never* successfully authenticated (likely bad credentials or unreachable IPs).
 > 2. 💤 **Inactive/Degraded Proxies:** Proxies that were previously working but have been offline for an extended period.
 > 
-> The tool will prompt you separately for each category, allowing you to selectively remove dead proxies while keeping inactive ones (in case they are just suffering a temporary network blip), or wipe all failing proxies at once.
+> The tool prompts separately for each category so you can remove dead proxies while keeping inactive ones, or wipe all failing proxies at once. Pass `--degraded=<duration>` (for example `--degraded=24h`) to also remove degraded or offline proxies that have been down for at least that duration. A bare `--degraded` flag defaults to `24h`.
+>
+> Removed proxies leave `proxy.state` immediately as part of the command, so `proxy refresh` stops listing them even when the provider is stopped or `proxy_url.json` is unreadable. If the reload trigger write fails, the command restores those `proxy.state` entries so you can run it again. Proxies shed under load keep their `proxy.state` entry so they can return with their ID and history.
 > 
 
 > [!TIP]
