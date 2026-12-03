@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -33,6 +34,14 @@ type clientIdentityTracker struct {
 	shards              [clientIdentityShardCount]clientIdentityShard
 	generation          atomic.Uint64
 	persistedGeneration uint64 // protected by flushMu
+
+	// Protected by flushMu: flush throttle state and hash of the last JSON
+	// bytes loaded or written on disk.
+	flushEvery   time.Duration
+	lastFlush    time.Time
+	lastDiskHash [32]byte
+	hasDiskHash  bool
+	hashBuf      [32 * 1024]byte
 }
 
 type clientIdentityCacheEntry struct {
@@ -40,8 +49,12 @@ type clientIdentityCacheEntry struct {
 	last time.Time
 }
 
-const clientIdentityCacheLimit = 16
-const clientIdentityObservationInterval = time.Second
+const (
+	clientIdentityCacheLimit          = 16
+	clientIdentityObservationInterval = time.Second
+	clientIdentityFlushInterval       = 5 * time.Minute
+	clientIdentitySyncInterval        = 10 * time.Second
+)
 
 type clientIdentityData struct {
 	Version int                  `json:"version"`
@@ -86,7 +99,11 @@ func readClientIdentityData(path string) (clientIdentityData, error) {
 }
 
 func loadClientIdentityTracker(path string, now time.Time) (*clientIdentityTracker, error) {
-	t := &clientIdentityTracker{path: path}
+	t := &clientIdentityTracker{
+		path:       path,
+		flushEvery: clientIdentityFlushInterval,
+		lastFlush:  now,
+	}
 	if path == "" {
 		var err error
 		t.data, err = freshClientIdentityData(now)
@@ -107,7 +124,7 @@ func loadClientIdentityTracker(path string, now time.Time) (*clientIdentityTrack
 	if os.IsNotExist(err) {
 		t.data, err = freshClientIdentityData(now)
 		if err == nil {
-			err = writeClientIdentityData(path, t.data)
+			_, err = writeClientIdentityData(path, t.data)
 		}
 	}
 	if err != nil {
@@ -248,7 +265,7 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 		}
 		data.Since = now
 		data.Clients = make(map[string]time.Time)
-		if err := writeClientIdentityData(t.path, data); err != nil {
+		if _, err := writeClientIdentityData(t.path, data); err != nil {
 			return err
 		}
 	}
@@ -272,38 +289,132 @@ func (t *clientIdentityTracker) Reset(now time.Time) error {
 	return nil
 }
 
+func hashClientIdentityFile(path string, buf []byte) ([32]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.CopyBuffer(h, f, buf); err != nil {
+		return [32]byte{}, err
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum, nil
+}
+
+// MaybeFlush reconciles peer changes on disk immediately and persists local
+// dirty observations only once flushEvery has elapsed. Returns true when this
+// call rewrote the store file.
+func (t *clientIdentityTracker) MaybeFlush(now time.Time) (bool, error) {
+	t.flushMu.Lock()
+	defer t.flushMu.Unlock()
+	if t.path == "" {
+		return false, nil
+	}
+	due := t.flushEvery <= 0 || t.lastFlush.IsZero() || now.Sub(t.lastFlush) >= t.flushEvery
+	if !due {
+		if t.hasDiskHash {
+			diskHash, err := hashClientIdentityFile(t.path, t.hashBuf[:])
+			if err != nil {
+				return false, err
+			}
+			if diskHash == t.lastDiskHash {
+				return false, nil
+			}
+		}
+		return false, t.reconcileFromDiskLocked()
+	}
+	return t.flushLocked(now)
+}
+
 func (t *clientIdentityTracker) Flush() error {
 	t.flushMu.Lock()
 	defer t.flushMu.Unlock()
 	if t.path == "" {
 		return nil
 	}
-	generation := t.generation.Load()
-	local := t.copyData()
+	_, err := t.flushLocked(time.Now())
+	return err
+}
+
+// reconcileFromDiskLocked picks up peer changes without writing anything back.
+// The caller holds flushMu.
+func (t *clientIdentityTracker) reconcileFromDiskLocked() error {
 	unlock, err := acquirePendingOverridesLock(t.path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	raw, err := os.ReadFile(t.path)
+	if err != nil {
+		return err
+	}
+	diskHash := sha256.Sum256(raw)
+	if t.hasDiskHash && diskHash == t.lastDiskHash {
+		return nil
+	}
 	disk, err := readClientIdentityData(t.path)
 	if err != nil {
 		return err
 	}
-	if disk.Salt != local.Salt {
+	t.mu.RLock()
+	localSalt := t.data.Salt
+	localSince := t.data.Since
+	t.mu.RUnlock()
+	if disk.Salt != localSalt {
 		return fmt.Errorf("client identity store salt changed")
 	}
-	if local.Since.After(disk.Since) {
+	if localSince.After(disk.Since) {
 		return fmt.Errorf("client identity store reset timestamp moved backwards")
 	}
+	t.lastDiskHash = diskHash
+	t.hasDiskHash = true
+	t.applyDiskLocked(disk, localSince)
+	return nil
+}
+
+// flushLocked merges uncommitted local observations into the store and rewrites
+// it. The caller holds flushMu.
+func (t *clientIdentityTracker) flushLocked(now time.Time) (bool, error) {
+	generation := t.generation.Load()
+	local := t.copyData()
+	unlock, err := acquirePendingOverridesLock(t.path)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	disk, err := readClientIdentityData(t.path)
+	if err != nil {
+		return false, err
+	}
+	if disk.Salt != local.Salt {
+		return false, fmt.Errorf("client identity store salt changed")
+	}
+	if local.Since.After(disk.Since) {
+		return false, fmt.Errorf("client identity store reset timestamp moved backwards")
+	}
 	mergeClientIdentityData(&disk, local)
-	if generation != t.persistedGeneration {
-		if err := writeClientIdentityData(t.path, disk); err != nil {
-			return err
+	written := generation != t.persistedGeneration
+	if written {
+		diskHash, err := writeClientIdentityData(t.path, disk)
+		if err != nil {
+			return false, err
 		}
 		t.persistedGeneration = generation
+		t.lastDiskHash = diskHash
+		t.hasDiskHash = true
 	}
-	// Merge one shard at a time, preserving traffic received during the write.
-	// The metadata lock prevents reset from changing the epoch mid-reconcile.
+	t.lastFlush = now
+	t.applyDiskLocked(disk, local.Since)
+	return written, nil
+}
+
+// applyDiskLocked folds the on-disk view into the shards one at a time,
+// preserving traffic received during disk I/O. The metadata lock prevents
+// reset from changing the epoch mid-reconcile.
+func (t *clientIdentityTracker) applyDiskLocked(disk clientIdentityData, localSince time.Time) {
 	t.mu.Lock()
 	oldSince := t.data.Since
 	t.data.Since = disk.Since
@@ -332,37 +443,36 @@ func (t *clientIdentityTracker) Flush() error {
 		}
 		shard.mu.Unlock()
 	}
-	return nil
 }
 
-func writeClientIdentityData(path string, data clientIdentityData) error {
+func writeClientIdentityData(path string, data clientIdentityData) ([32]byte, error) {
 	b, err := json.Marshal(data)
 	if err != nil {
-		return err
+		return [32]byte{}, err
 	}
 	dir := filepath.Dir(path)
 	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
+		return [32]byte{}, err
 	}
 	f, err := os.CreateTemp(dir, ".client-identities-*")
 	if err != nil {
-		return err
+		return [32]byte{}, err
 	}
 	name := f.Name()
 	defer os.Remove(name)
 	if _, err = f.Write(b); err != nil {
 		f.Close()
-		return err
+		return [32]byte{}, err
 	}
 	if err = f.Sync(); err != nil {
 		f.Close()
-		return err
+		return [32]byte{}, err
 	}
 	if err = f.Close(); err != nil {
-		return err
+		return [32]byte{}, err
 	}
 	if err = os.Rename(name, path); err != nil {
-		return err
+		return [32]byte{}, err
 	}
-	return nil
+	return sha256.Sum256(b), nil
 }
