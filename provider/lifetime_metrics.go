@@ -58,6 +58,11 @@ type lifetimeMetrics struct {
 	trafficReanchor bool
 	lastFlush       time.Time
 	flushEvery      time.Duration
+
+	// exists reports whether the file was read and parsed when this store was
+	// loaded. A missing or corrupt file leaves it false, so a merge starts
+	// from the in-memory totals instead of overwriting them with zeros.
+	exists bool
 }
 
 // lifetimeMetricsPath returns ~/.urnetwork/lifetime_metrics.json (created on
@@ -108,6 +113,7 @@ func loadLifetimeMetrics(path string) *lifetimeMetrics {
 	lm.BillableBytes = persisted.BillableBytes
 	lm.MovedBytes = persisted.MovedBytes
 	lm.trafficEpoch = persisted.TrafficEpoch
+	lm.exists = true
 	lm.committed = lm.totalsLocked()
 	// A store written before the field existed keeps its real totals but has
 	// no recorded start: pin the start to now and say so, rather than
@@ -235,8 +241,13 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	disk := loadLifetimeMetrics(lm.path)
 	local := lm.totalsLocked()
 	merged := disk.totalsLocked()
+	diskEpoch := disk.trafficEpoch
+	if !disk.exists {
+		merged = lm.committed
+		diskEpoch = lm.trafficEpoch
+	}
 	for i := range merged {
-		if i >= 6 && (reset || disk.trafficEpoch != lm.trafficEpoch) {
+		if i >= 6 && (reset || diskEpoch != lm.trafficEpoch) {
 			continue
 		}
 		if local[i] >= lm.committed[i] {
@@ -245,10 +256,10 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	}
 	if reset {
 		merged[6], merged[7] = 0, 0
-		disk.trafficEpoch++
+		diskEpoch++
 	}
 	// Preserve the existing start date when another process created the file.
-	if _, err := os.Stat(lm.path); err == nil {
+	if disk.exists {
 		lm.Since, lm.SinceApprox = disk.Since, disk.SinceApprox
 	}
 	// A zero Since must stay empty: time.Time marshals its zero value as
@@ -279,7 +290,7 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 		ProxiesLost:   merged[5],
 		BillableBytes: merged[6],
 		MovedBytes:    merged[7],
-		TrafficEpoch:  disk.trafficEpoch,
+		TrafficEpoch:  diskEpoch,
 		SavedAt:       time.Now().UTC().Format(time.RFC3339),
 		Since:         sinceValue,
 		SinceApprox:   lm.SinceApprox,
@@ -296,10 +307,10 @@ func (lm *lifetimeMetrics) writeMergedLocked(reset bool) error {
 	}
 	lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
 	lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = merged[4], merged[5], merged[6], merged[7]
-	if !reset && lm.trafficEpoch != disk.trafficEpoch {
+	if !reset && lm.trafficEpoch != diskEpoch {
 		lm.trafficReanchor = true
 	}
-	lm.committed, lm.trafficEpoch = merged, disk.trafficEpoch
+	lm.committed, lm.trafficEpoch = merged, diskEpoch
 	return nil
 }
 
