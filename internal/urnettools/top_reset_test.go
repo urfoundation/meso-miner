@@ -21,7 +21,7 @@ func openResetRow(t *testing.T, dir string, row int) *loopRig {
 	rig := startLoop(t, m, src, 100, 30)
 	rig.waitFor(t, "FLOWING", func(s string) bool { return strings.Contains(s, "FLOWING") })
 	rig.sim.InjectKey(tcell.KeyRune, 'm', 0)
-	rig.waitFor(t, "menu", func(s string) bool { return strings.Contains(s, "Reset traffic") })
+	rig.waitFor(t, "menu", func(s string) bool { return strings.Contains(s, "Reset lifetime traffic") })
 	for i := 0; i < row; i++ {
 		rig.sim.InjectKey(tcell.KeyDown, 0, 0)
 	}
@@ -102,7 +102,7 @@ func TestTopResetDoesNotBlockTheMenu(t *testing.T) {
 	// request on the UI goroutine the screen would sit on the menu.
 	rig.sim.InjectKey(tcell.KeyRune, 'm', 0)
 	rig.waitFor(t, "menu closed while the reset is in flight", func(s string) bool {
-		return !strings.Contains(s, "Reset traffic")
+		return !strings.Contains(s, "Reset lifetime traffic")
 	})
 
 	releaseAll()
