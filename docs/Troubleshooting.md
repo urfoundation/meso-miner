@@ -152,7 +152,19 @@ Exit `0` is a clean shutdown, for example after SIGTERM or a manual stop.
 | 61 | The provider has run for less than 65 minutes, so dead proxies are not confirmed yet. |
 | 62 | The proxy list could not be updated. The message says why. |
 
-Codes 70 to 76 come from other proxy subcommands, such as `proxy add-source`, `proxy remove-source` and `proxy trim`, and from `direct`. Their meaning differs per command, so read the message on the `FATAL` line.
+Codes 70 to 76 and 83 come from `proxy add-source`, `proxy remove-source`, `proxy trim` and `direct`. Their meaning differs per command, so read the message on the `FATAL` line. Each number is a per-command contract, and none of these is a supervisor code.
+
+| Code | `proxy add-source` | `proxy remove-source` | `proxy trim` | `direct` |
+|------|--------------------|-----------------------|--------------|----------|
+| 70 | No URL provided. | Not used. | The provider state could not be read, or the provider is not running. | Not used. |
+| 71 | The proxy lock could not be taken. | Not used. | The proxy trim cap could not be cleared. | Not used. |
+| 72 | `proxy_url.json` could not be read. | Not used. | The proxy trim cap could not be written. | The direct setting could not be changed. |
+| 73 | `proxy_url.json` could not be written. | Not used. | Not used. | Not used. |
+| 74 | Not used. | `proxy_url.json` could not be written. | Not used. | Not used. |
+| 76 | Not used. | `proxy_url.json` could not be read. | Not used. | Not used. |
+| 83 | Not used. | The proxy lock could not be taken. | Not used. | Not used. |
+
+Exit 75 never comes from a one-shot proxy command. It is reserved for the provider runtime; see [Exit 75](#exit-75).
 
 ### Exit 75
 
