@@ -39,7 +39,7 @@ A delegation earns from the operator's current epoch **plus 2**. It is never bac
 
 ## Quick recipe
 
-Run this on your own Linux or macOS computer, with the hotkey seed file there. Run the `set` step once from **each provider you run**, so every operator you serve stores the chain and the delegation.
+Run this on your own Linux or macOS computer, with the hotkey seed file there. With multi-operator state, `set` submits to each listed operator for which this state directory has a credential. It reports operators awaiting authentication. Without multi-operator state it uses the saved network target.
 
 **Coldkey signs somewhere else** (extension, btcli, hardware wallet):
 
@@ -80,7 +80,7 @@ Then `set`:
 
 1. adds the hotkey signature and verifies the whole chain,
 2. writes the generation to `hotkey-wallet/originals.json`, **before** asking the operator,
-3. submits the chain and the delegation to the operator this provider uses (its saved network config, otherwise the default platform URL).
+3. submits the chain and delegation to authenticated listed operators, or to the saved network target when no multi-operator state exists.
 
 The operator gets its own output line. If submission fails, the command exits 1 with `N of M authenticated operators do not adopt the head yet; set it again with the same --message and --signature`. Because the generation is already stored locally, a retry resubmits that head instead of signing a new one.
 
@@ -131,7 +131,7 @@ provider wallet hotkey status [--hotkey_seed_file=<path>] [--operators-url=<url>
 | `--coldkey_seed_file` | Local coldkey signing for `set`. Mode `0600`, never created by the tool. Use it on your own computer, never on a fleet node. |
 | `--message`, `--signature` | The offline signature, always together. The message is exactly what `challenge` printed, or its one-line form with a literal `\n` per line break. The signature is the coldkey's 64-byte sr25519 signature as hex (`0x` optional). |
 | `--wallet-from-epoch`, `--wallet-through-epoch` | The consent's earning window, always together. At most 65,536 epochs: through is at most 65,535 after from. |
-| `--operators-url` | The operator list used by the operators family ([Multi-Operator](https://github.com/urfoundation/meso-miner/wiki/Multi-Operator)). The hotkey commands still resolve their one operator from the provider's saved network config, not from this list. |
+| `--operators-url` | The operator list used when multi-operator state exists ([Multi-Operator](https://github.com/urfoundation/meso-miner/wiki/Multi-Operator)). Without that state the hotkey commands use the saved network target. |
 
 ## Generations and earning windows
 
