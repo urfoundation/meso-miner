@@ -1,10 +1,10 @@
 # Bittensor Head Tier (Optional and Advanced)
 
 > [!IMPORTANT]
-> **Most operators should not do this.** Not doing it costs you nothing. If you have signed the network wallet consent (see the [Quick Start](/urfoundation/meso-miner/wiki/Bittensor-Quick-Start)), your nodes already earn in the pool. If you are not sure you want the head tier, you do not want it.
+> **Most operators should not do this.** Not doing it costs you nothing. If you have signed the network wallet consent (see the [Quick Start](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Quick-Start)), your nodes already earn in the pool. If you are not sure you want the head tier, you do not want it.
 
 > [!NOTE]
-> Checked against upstream sn `6ba0e1fc`, server `e25b2419`, connect `4493953f` and sdk `a3048a4e` (2026-11-28), and against upstream's notices in sn `mainnet/notices/`. The numbers on this page come from the approved mainnet policy (`deploy/mainnet/policy-v1.yml` in sn) and those notices. Upstream still changes this area often, so read [Current status](#current-status) before you spend anything.
+> Checked against upstream sn `6ba0e1fc`, server `e25b2419`, connect `4493953f` and sdk `a3048a4e` (2026-11-28), and against [upstream's notices](https://github.com/urfoundation/sn/tree/main/mainnet/notices/). The numbers on this page come from the approved mainnet policy ([`deploy/mainnet/policy-v1.yml`](https://github.com/urfoundation/sn/blob/main/deploy/mainnet/policy-v1.yml) in sn) and those notices. Upstream still changes this area often, so read [Current status](#current-status) before you spend anything.
 
 ## Should I even consider it?
 
@@ -36,7 +36,7 @@ Operators with **many distinct, stable public IP ranges** that are not shared wi
 The chain figures below are read from the chains by a scheduled job, and every dollar amount is an estimate from an external TAO price feed, so this page does not carry hand-maintained numbers. GitHub runs scheduled jobs on a best-effort basis and can delay them by hours, so the "last changed" line, not the clock, tells you how fresh they are. The bullets after the table explain what each figure means.
 
 <!-- BEGIN SN25 LIVE NUMBERS (generated) -->
-_Live values · last changed 2026-12-04 11:51 UTC · refreshed automatically_
+_Live values · last changed 2026-12-04 12:06 UTC · refreshed automatically_
 
 | | Value |
 |---|---|
@@ -47,7 +47,7 @@ _Live values · last changed 2026-12-04 11:51 UTC · refreshed automatically_
 | Immunity after registering | 21,600 blocks (~3.0 days) |
 | Tempo | 360 blocks (~72 minutes) |
 | Gas price, chain 964 | 5.0 gwei (a plain transfer of 21,000 gas costs ~$0.02) |
-| One node binding | 245,301 gas, about 0.001227 TAO (~$0.20) |
+| One node binding | 245,301 gas, about 0.001227 TAO (~$0.21) |
 | Commitment oracle | address set, balance 0.1367 TAO (~$23), 28 transactions sent |
 | Coordinator | not paused |
 <!-- END SN25 LIVE NUMBERS (generated) -->
@@ -66,11 +66,11 @@ _Live values · last changed 2026-12-04 11:51 UTC · refreshed automatically_
 
 ## Order of steps
 
-All commands below are in this build's `provider` program. Run them on your own computer, never on a mining node. Full flag details are on the [Fleet page](/urfoundation/meso-miner/wiki/Bittensor-Fleet).
+All commands below are in this build's `provider` program. Run them on your own computer, never on a mining node. Full flag details are on the [Fleet page](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Fleet).
 
 0. **Keep the network consent signed.** It covers every node you do not bind, except a node with its own per-provider consent, which wins for that node.
 
-1. **Write the manifest.** This is the fleet file. This build has no `fleet init` command, so write it by hand. The fields are listed on the Fleet page under [The manifest](/urfoundation/meso-miner/wiki/Bittensor-Fleet#the-manifest). In short: schema `urnetwork-fleet-manifest-v1`, chain 964 (mainnet), subnet 25, the coordinator address, the fleet id, the hotkey, a nonzero generation, and the members (`client_id` plus `client_key`, each used once). Then check it:
+1. **Write the manifest.** This is the fleet file. This build has no `fleet init` command, so write it by hand. The fields are listed on the Fleet page under [The manifest](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Fleet#the-manifest). In short: schema `urnetwork-fleet-manifest-v1`, chain 964 (mainnet), subnet 25, the coordinator address, the fleet id, the hotkey, a nonzero generation, and the members (`client_id` plus `client_key`, each used once). Then check it:
    ```bash
    provider fleet manifest --manifest=<path>
    ```
@@ -139,17 +139,17 @@ Or let the binding run out at its `valid_to_epoch`. Either way the node goes bac
 - **Register close to the epoch.** A seat with no emission can be taken by a new registration once its immunity ends, about 3 days after it registers. A binding starts no earlier than the next epoch. So register in the 3 days before the epoch your binding starts, and leave time to publish, wait for the mirror and bind before that epoch's first block. A binding that lands later waits for the next epoch.
 - **Publish again after 14 days.** A commitment older than 100,800 blocks (14 days) cannot bind new devices. Publish again for that, and whenever you add devices.
 - **Bind at most 7 devices.** The validator measures a fleet on its devices in the measured cohort, and at most 7 devices of each fleet get ahead into that cohort. A bound device the validator does not measure earns nothing at all.
-- **Epoch 8 only: a late window.** A binding signed with `--valid_from_epoch 9` that lands by block 9,615,060 (about November 29, 20:40 UTC) also counts for epoch 8, from the block it lands in. A device bound in that window earns no epoch 8 pool share. Upstream's notice is sn `mainnet/notices/2026-11-27-epoch-8-late-binding.md`.
-- **Capture the flag (first epoch not set yet).** From the first capture the flag epoch, the head's share of provider emission follows the capture the flag split. The 2026-12-01 notice says that epoch will be announced once its pool is registered on chain. Earlier notices said epoch 8. Rewards are paid in alpha, whose value changes and can fall. See sn `mainnet/notices/2026-11-11-capture-the-flag.md`.
+- **Epoch 8 only: a late window.** A binding signed with `--valid_from_epoch 9` that lands by block 9,615,060 (about November 29, 20:40 UTC) also counts for epoch 8, from the block it lands in. A device bound in that window earns no epoch 8 pool share. Upstream's notice is [`mainnet/notices/2026-11-27-epoch-8-late-binding.md`](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-27-epoch-8-late-binding.md).
+- **Capture the flag (first epoch not set yet).** From the first capture the flag epoch, the head's share of provider emission follows the capture the flag split. The [2026-12-01 notice](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-12-01-epoch-7-root-and-epoch-8-zero-price.md) says that epoch will be announced once its pool is registered on chain. Earlier notices said epoch 8. Rewards are paid in alpha, whose value changes and can fall. See [`mainnet/notices/2026-11-11-capture-the-flag.md`](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-11-capture-the-flag.md).
 
 ## Current status
 
 > [!WARNING]
 > As of upstream sn `6ba0e1fc` (2026-11-28):
-> - **Binding is open.** Upstream opened Top 200 binding on 2026-11-17 (sn `mainnet/notices/2026-11-17-top200-binding-open.md`). The commitment oracle now copies each final commitment to chain 964 by itself.
-> - **The chain runs runtime 497.** Mainnet writes need the reviewed fleet runtime authority document for the chain's runtime. Upstream publishes them in sn `mainnet/fleet-runtime-authority/`. The runtime 497 document has the SHA-256 `12ed60d088a9402ea5edfeeb023ffa8f916c4f9f0dd12d98366fa27fe5b2b9f1`. Check the hash before you use it. A new runtime needs a new document before writes work again.
-> - **Fleet storage preparation is included.** On Linux, `provider fleet storage` (`request`, `plan`, `apply`) prepares the owner-local durable-volume declaration (`urnetwork-owner-local-volumes-v2`) required by mainnet writes. See [Fleet Storage Preparation](/urfoundation/meso-miner/wiki/Fleet-Storage). Live Top 200 writes against runtime 497 still require the matching reviewed runtime authority document. Reading with `fleet manifest` and `fleet status` is not affected.
+> - **Binding is open.** Upstream opened Top 200 binding on 2026-11-17 ([`mainnet/notices/2026-11-17-top200-binding-open.md`](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-17-top200-binding-open.md)). The commitment oracle now copies each final commitment to chain 964 by itself.
+> - **The chain runs runtime 497.** Mainnet writes need the reviewed fleet runtime authority document for the chain's runtime. Upstream publishes them in [`mainnet/fleet-runtime-authority/`](https://github.com/urfoundation/sn/tree/main/mainnet/fleet-runtime-authority/). The runtime 497 document has the SHA-256 `12ed60d088a9402ea5edfeeb023ffa8f916c4f9f0dd12d98366fa27fe5b2b9f1`. Check the hash before you use it. A new runtime needs a new document before writes work again.
+> - **Fleet storage preparation is included.** On Linux, `provider fleet storage` (`request`, `plan`, `apply`) prepares the owner-local durable-volume declaration (`urnetwork-owner-local-volumes-v2`) required by mainnet writes. See [Fleet Storage Preparation](https://github.com/urfoundation/meso-miner/wiki/Fleet-Storage). Live Top 200 writes against runtime 497 still require the matching reviewed runtime authority document. Reading with `fleet manifest` and `fleet status` is not affected.
 > - **One client per provider install.** The provider keeps one `.provider.key` per state directory, and every proxy slot on it signs with that key, so one install can bind one member. A box that needs more members runs one install per member, each with its own `URNETWORK_STATE_DIR`. Per-slot keys are a design idea, not built.
-> - **Proxy slots count like any provider.** Upstream withdrew its 2026-11-19 notice on 2026-11-21 (sn `mainnet/notices/2026-11-21-proxy-slots-count-again.md`).
+> - **Proxy slots count like any provider.** Upstream withdrew its [2026-11-19 notice](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-19-proxy-slots-show-no-unit.md) on 2026-11-21 ([`mainnet/notices/2026-11-21-proxy-slots-count-again.md`](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-21-proxy-slots-count-again.md)).
 
 If any of this is a problem for you, stay in the pool. You lose nothing.
