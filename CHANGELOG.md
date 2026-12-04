@@ -43,6 +43,16 @@
 
 - **DTLS library 3.1.14.** The WebRTC path now uses `pion/dtls` 3.1.14. The library release fixes security issues in session resumption, cookie checks and certificate checks.
 
+### Changed
+
+- **Fleet runtime refusals name both runtimes.** A mainnet fleet command that refuses a reviewed runtime authority document now names the runtime the document covers and the runtime the chain runs, then asks for the document for the chain's runtime, with the path and SHA-256 flags to pass. When the document matches the chain but this build cannot consume the runtime's metadata shape, the message asks for a newer provider build and says a different document will not help. A document whose bytes, digest or fields are wrong keeps its file error, and a testnet manifest keeps its own words.
+
+### Documentation
+
+- **The troubleshooting guide is rebuilt around symptoms.** `docs/Troubleshooting.md` opens with a symptom index and then groups the entries by area: install and service, exit codes, containers, login and auth, platform timeouts, proxies, network and IPv6, updates and restarts, memory, CPU and disk, claim and wallet messages, and the extender. The exit code section lists each command's codes, and `LOG_REFERENCE.md` gains a Fatal exits section that states which codes belong to the supervisor.
+
+- **The Bittensor pages are rechecked and corrected.** The Quick Start, Head Tier, Hotkey Delegation, Operations, Fleet, Claim Daemons and Glossary pages are checked against the current upstream code and the live chain. The changes cover head tier eligibility and seat eviction, pool settlement and scoring, the epoch length and payout timing, the consent range, its replacement and the signing page lifetime, delegation windows, claim daemon state paths, the offline fleet commands, the hotkey operator fanout, the recovered epoch payout and the wallet consent status lines.
+
 ## [v2026.12.2-1114263270-meso] - 2026-12-02
 
 ### Fixed
@@ -110,7 +120,7 @@
 
 ### Changed
 
-- **Actionable runtime authority refusals in `provider fleet`.** When a mainnet fleet command refuses a missing, unreadable, malformed or mismatched reviewed runtime authority document, the error names the exact input to fix and where published documents are listed (a `See` line to `mainnet/fleet-runtime-authority/README.md`), with the underlying cause indented below. A document for another runtime names the document's runtime and the chain's, and asks for the document for the chain's runtime without claiming one is published. When the document matches the chain but the build cannot consume the runtime's metadata shape, the error asks for a newer build and says a different document will not help.
+- **Actionable runtime authority refusals in `provider fleet`.** When a mainnet fleet command refuses a missing, unreadable, malformed or mismatched reviewed runtime authority document, the error names the exact input to fix and where published documents are listed (`mainnet/fleet-runtime-authority`), with the underlying cause indented below.
 - **The graphs in `urnet-tools top` show four fixed time scales.** They draw 10s, 1m, 5m or 15m and every scale fills the plot from edge to edge. `w` steps to the next scale and `W` to the previous one, the footer names the scale, and the choice is saved as `graph.window` in `top.conf`. The earlier behavior, where the title showed however much history fitted the width, is gone.
 
 - **The provider waits as long as the platform front asks.** A 429 answer with a `Retry-After` header holds the next dial for that long, up to 60 seconds. It ends the dial negotiation, so no other route of the same dial is tried before the wait is over. When an address holds its cap of QUIC connections, the front closes the next one with a specific error. The provider then waits a minimum time plus a random share, so the refused connections come back apart. The wait covers the h1+, WebSocket and QUIC dial paths. A 429 without the header behaves as before.
