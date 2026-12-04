@@ -31,7 +31,7 @@ What the answer means:
 | You see | What it means | What to do |
 |---|---|---|
 | `network consent for the network: coldkey 5..., epochs N through M (generation G), in effect now` | Your consent for this coldkey is in effect. Payouts also depend on your earnings and claims, which this command does not check. | Nothing. You are done. |
-| The same line ending in `starts in 1 epoch(s)` | You are set up. Payouts to this coldkey start at the next epoch. | Nothing. Wait for the epoch to turn. |
+| The same line ending in `starts in 1 epoch(s)` | The consent starts next epoch. Earnings depend on eligible usage, and claims open after settlement. | Nothing. Wait for the epoch to turn. |
 | The same line ending in `ended` | The consent's epoch range is over. This only happens if a shorter range was chosen on purpose. | Sign again (Step 2). |
 | `provider consent for client <id>: ...` | A consent for one single node. For that node it wins over the network consent. | Nothing, unless you meant to pay that node to the network coldkey. See [Changing your wallet](#changing-your-wallet). |
 | `login-proof wallet 5... for the network (NOT a consent: release settlement does not pay it)` followed by `no consent is stored` | You linked a wallet on the website or in the app the old way. It only proves who you are. Payouts do not use it. | Do Step 2. You already have a wallet, so skip making one. |
@@ -92,7 +92,7 @@ The step is the same for everyone. Nothing changes on the nodes.
 
 - Sign again with the new coldkey, using the same Step 2. This makes a new generation of the consent.
 - A new consent must start at a **later** epoch than the one it replaces. Epochs already covered keep paying the old coldkey. Closed epochs are never rewritten.
-- There is no unsigned "remove wallet" button. A consent ends only when a new signed one replaces it, or at its last epoch. This means nobody, including a compromised server, can redirect your earnings without a signature from the new coldkey.
+- An active signed consent cannot be removed without a signed replacement. It ends when a new signed consent replaces it, or at its last epoch. The server also has a disconnect flow for wallets without an active signed consent. Whether your app offers it is not confirmed. This means nobody, including a compromised server, can redirect your earnings without a signature from the new coldkey.
 - A node with its own per-provider consent keeps paying to that consent until it is replaced or ends. Then the node falls back to the network consent from the next epoch.
 
 ## Troubleshooting
