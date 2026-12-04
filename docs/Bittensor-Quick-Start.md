@@ -101,7 +101,7 @@ The step is the same for everyone. Nothing changes on the nodes.
 |---|---|
 | `wallet status` says you are not logged in | The node's saved login lives in `~/.urnetwork/jwt`. The command must run as the same user that owns it. For Docker, check which user the container runs as. This is not confirmed for every setup. |
 | The message expired before you signed | Each message is valid for 5 minutes. Click **New message** on the page to get a fresh one. |
-| The signing page closed | The page closes after 15 minutes. It also closes a moment after you sign. Run `provider wallet status` to see whether the consent was stored. If it was not, run `provider wallet sign` again. |
+| The signing page closed | The page initially stops after 15 minutes. Some page actions extend that time. It also closes a moment after you sign. Run `provider wallet status` to see whether the consent was stored. If it was not, run `provider wallet sign` again. |
 | `signature_mismatch` | The signature came from a different account than the coldkey you named. Pick the same account in the extension, or leave out the address and choose it on the page. |
 | Refused because the account is not the network owner | Network consent needs the owner's login (the auth code from the website), not a single node's client login. Run `provider auth` on your own computer. |
 
