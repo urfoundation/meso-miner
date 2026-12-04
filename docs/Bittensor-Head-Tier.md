@@ -25,7 +25,7 @@ A fleet is one hotkey plus a list of your node identities bound to it. Validator
 A fleet is paid directly by the network to its hotkey, every tempo (about 72 minutes). There is no claim step. A node earns in only one tier at a time:
 
 - A bound node leaves the pool payout.
-- If the fleet loses its seat, or a binding expires, its nodes fall back to the pool from the next epoch.
+- If the fleet loses its seat, or a binding expires, its nodes can return to the pool. A binding active at either epoch boundary can exclude a node from that epoch’s pool payout.
 
 ## Who it is for
 
@@ -53,7 +53,7 @@ _Live values · last changed 2026-12-04 12:30 UTC · refreshed automatically_
 <!-- END SN25 LIVE NUMBERS (generated) -->
 
 - **A registration burn.** Your fleet coldkey burns TAO to register the fleet hotkey's seat. The amount is live. `fleet register` reads it, prints it, and refuses above the limit you set with `--burn_limit_rao`. It only plans until you add `--apply`.
-- **You can lose the seat.** Nothing reserves a place for head fleets. When the subnet is full, a new registration removes the lowest-scoring seat that is past its immunity period. The live table above carries the current seat count and immunity length. A lost seat means the burn is gone.
+- **You can lose the seat.** Nothing reserves a place for head fleets. When the subnet is full, a new registration can remove the lowest-emission eligible seat that is past its immunity period. The live table above carries the current seat count and immunity length. A lost seat means the burn is gone.
 - **Gas for each node you bind.** `fleet bind` sends one EVM transaction per node through a relayer key you fund. The other route is `fleet sign`, which signs locally and needs no relayer, and then you submit on the ur.io "Top 200" page. The server side of that page exists (`POST /sn/head/binding`). It is not confirmed that the page itself is live for operators.
 - **Re-signing.** A binding lasts at most 12 epochs (`maximum_validity_epochs: 12`, about 3 months). Changes take effect from the next epoch.
 - **Several keys**, all as files on your own computer:
@@ -125,7 +125,7 @@ Or let the binding run out at its `valid_to_epoch`. Either way the node goes bac
 
 | Symptom | Cause | What to do |
 |---|---|---|
-| Your seat is gone after you paid the burn | A newer registration pushed out the lowest-scoring seat | Nothing recovers the burn. Your nodes are back in the pool. |
+| Your seat is gone after you paid the burn | A newer registration removed the lowest-emission eligible seat | Nothing recovers the burn. Your nodes are back in the pool. |
 | `bind` reverts with `StaleCommitment()` | The commitment oracle has not copied your commitment to chain 964 yet. It does this by itself once the commitment is final. | Wait a few minutes and bind again. Do not try to mirror it by hand. |
 | `register`, `publish` or `bind` refuses to write under the current runtime | The chain moved to a runtime with no reviewed fleet runtime authority document in your build | Use a build that knows the chain's runtime. See [Current status](#current-status). |
 | A new device cannot bind to an old fleet | The commitment is older than 14 days (100,800 blocks) | Run `fleet publish` again. |
@@ -145,7 +145,7 @@ Or let the binding run out at its `valid_to_epoch`. Either way the node goes bac
 ## Current status
 
 > [!WARNING]
-> As of upstream sn `6ba0e1fc` (2026-11-28):
+> As of upstream sn `a6b058cd` (2026-12-04):
 > - **Binding is open.** Upstream opened Top 200 binding on 2026-11-17 ([`mainnet/notices/2026-11-17-top200-binding-open.md`](https://github.com/urfoundation/sn/blob/main/mainnet/notices/2026-11-17-top200-binding-open.md)). The commitment oracle now copies each final commitment to chain 964 by itself.
 > - **Runtime authority documents.** Mainnet writes need the reviewed fleet runtime authority document for the chain's runtime. Upstream publishes them in [`mainnet/fleet-runtime-authority/`](https://github.com/urfoundation/sn/tree/main/mainnet/fleet-runtime-authority/). Upstream published the runtime 498 document with SHA-256 `2e7608700cad1080f38031802fd1ecbb0ebe8b9297c6b598155d1296aebd64ba`. Use the document for the current chain runtime. Check the hash before you use it. A new runtime needs a new document before writes work again.
 > - **Fleet storage preparation is included.** On Linux, `provider fleet storage` (`request`, `plan`, `apply`) prepares the owner-local durable-volume declaration (`urnetwork-owner-local-volumes-v2`) required by mainnet writes. See [Fleet Storage Preparation](https://github.com/urfoundation/meso-miner/wiki/Fleet-Storage). Mainnet fleet writes and `fleet status` require a reviewed authority document that matches the current runtime. `fleet manifest` reads offline.
