@@ -4,7 +4,7 @@
 > **Most operators can stop at the [Quick Start](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Quick-Start).** You sign one message from your own computer and your nodes keep running as they are. Everything below is background, or for people who want more.
 
 > [!NOTE]
-> Checked against upstream sn `6ba0e1fc`, server `e25b2419`, connect `4493953f` and sdk `a3048a4e` (2026-11-28), and against [upstream's notices](https://github.com/urfoundation/sn/tree/main/mainnet/notices/). Upstream is still changing the Bittensor side quickly. If a command prints something different from this page, trust the command.
+> Checked against upstream sn `a6b058cd`, server `25a774ca`, connect `d8f5e842` and sdk `07d285aa` (2026-12-04), and against [upstream's notices](https://github.com/urfoundation/sn/tree/main/mainnet/notices/). Upstream is still changing the Bittensor side quickly. If a command prints something different from this page, trust the command.
 
 ## The short version
 
@@ -52,7 +52,7 @@ Options:
 - `provider wallet sign [<coldkey_ss58>] [--port=<port>] [--no-open]`. Leave the address out to choose the account on the page. The page itself is described in [the wallet-consent README](https://github.com/urfoundation/meso-miner/blob/main/scripts/wallet-consent/README.md).
 - No browser: `provider wallet challenge <coldkey_ss58>` prints the exact text (it signs nothing). Sign it elsewhere, then run `provider wallet set <coldkey_ss58> --message="<text>" --signature=<hex>`. Quote the message: it contains spaces and shell-significant characters, and an unquoted copy is split or altered, which makes a valid signature fail verification.
 - `provider wallet set <coldkey_ss58> --coldkey_seed_file=<path>` signs from a seed file. Use it only on your own computer, never on a node. The `provider` binary only checks the seed file's ownership and mode. `urnet-tools wallet set --coldkey_seed_file` prints a loud warning to stderr when the box runs a provider, and then carries on. It never asks for confirmation and never refuses, with or without a terminal. The warning cannot be turned off. `urnet-tools wallet sign` is not gated: the seed stays in your extension.
-- `--wallet-from-epoch=<e> --wallet-through-epoch=<e>` pick an exact window. A window that would leave epochs unpaid is refused unless you set `URNETWORK_WALLET_ALLOW_ODD_INTERVAL=1`. The window spans at most 65,536 epochs. A newer consent must start at a later epoch than the one it replaces.
+- `--wallet-from-epoch=<e> --wallet-through-epoch=<e>` pick an exact window. The tool refuses a shortened window or a start more than two epochs ahead unless you set `URNETWORK_WALLET_ALLOW_ODD_INTERVAL=1`. These checks cannot prevent every gap. The window spans at most 65,536 epochs. A newer consent must start at a later epoch than the one it replaces.
 - A consent for one node only (a per-provider consent) wins over the network consent for that node, and it is listed per client in `wallet status`.
 
 The old unsigned request (`provide --wallet=...`, `wallet set --legacy-network-wallet`, `POST /sn/wallet`) is not a consent and is not paid. `--legacy-network-wallet` is a local CLI gate: it lets this client send the request, but it cannot make the platform accept it, and a direct `POST /sn/wallet` is not controlled by the flag at all. Without the flag the CLI refuses and the provider keeps providing. Do not use it.
@@ -61,7 +61,7 @@ Docker users: you do not change the container command for this. A Docker run tha
 
 ## Other pages, only if you need them
 
-- [Hotkey Delegation](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Hotkey-Delegation): only if you sign in with a hotkey across operators.
+- [Hotkey Delegation](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Hotkey-Delegation): for a hotkey-owned account that uses delegation, including one serving multiple operators.
 - [Multi-Operator](https://github.com/urfoundation/meso-miner/wiki/Multi-Operator): only when more than one operator is listed. Today there is one.
 - [Claim Daemons](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Claim-Daemons): optional automatic claims.
 - [Head Tier](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Head-Tier) and [Fleet](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Fleet): the advanced head-tier path.
