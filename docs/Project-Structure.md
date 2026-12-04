@@ -61,7 +61,7 @@ Test files sit beside the code they test (`*_test.go`).
 - `protocol/`: protocol buffer definitions (`*.proto`) and generated Go. Do not edit the generated files; run `make` in that folder.
 - `api/`: platform API definitions.
 - `extender/`: extender transport.
-- `extenderrole/`, `gossip/`: extender serving core and its feed layer (see [Extender](/urfoundation/meso-miner/wiki/Extender)).
+- `extenderrole/`, `gossip/`: extender serving core and its feed layer (see [Extender](https://github.com/urfoundation/meso-miner/wiki/Extender)).
 - `fingerprint/`: ClientHello capture and diff tooling.
 - `blocker/`: tool that builds the default block lists. `blocker/sign` signs a network update payload. `security/`: source list URLs for the IP blocklist.
 - `hotkeywallet/`, `durablesys/`, `durablevolume/`: Bittensor wallet storage, claim tools and fleet storage durable-disk support. `durablevolume` also exposes `CheckOwnerLocalPreparation`, a read-only owner-local plan preflight check used before applying fleet storage.
@@ -71,20 +71,20 @@ Test files sit beside the code they test (`*_test.go`).
 ## Install, packaging and deployment
 
 - `scripts/`: installers and uninstallers (`Provider_Install_Linux.sh`, `_Mac.sh`, `_Win32.ps1`, `_FreeBSD.sh`, `_OpenBSD.sh`), the Docker host installer (`install-urnet-docker.sh`), logo generation (`generate_terminal_logo.py`) and release helpers (`pre-tag-check.sh`, `compute-meso-tag.sh`).
-- `.github/scripts/`: the CI, installer, release and blocklist sync helpers. See [Blocklist Sync](Blocklist-Sync) for the sync helpers.
+- `.github/scripts/`: the CI, installer, release and blocklist sync helpers. See [Blocklist Sync](https://github.com/urfoundation/meso-miner/wiki/Blocklist-Sync) for the sync helpers.
 - `Dockerfile` and `docker/scripts/`: the container image. `entrypoint.sh` picks the start script from the `BUILD` setting.
 - `pelican/`: egg for the Pelican game-server panel.
-- `monitoring/`: ready-made Prometheus and Grafana stack. See [Monitoring](/urfoundation/meso-miner/wiki/Monitoring).
+- `monitoring/`: ready-made Prometheus and Grafana stack. See [Monitoring](https://github.com/urfoundation/meso-miner/wiki/Monitoring).
 - `.github/workflows/`: workflow definitions for builds, releases, scans, OpenBSD VM tests (`openbsd.yml`) and checks. GitHub Actions is enabled in this repository.
 
 ## Documentation
 
-- [README.md](/urfoundation/meso-miner/blob/main/README.md): start here.
+- [README.md](https://github.com/urfoundation/meso-miner/blob/main/README.md): start here.
 - `docs/`: one page per topic. `docs/guides/` has beginner, intermediate and advanced walkthroughs. `docs/design/` is design history for maintainers.
-- [CHANGELOG.md](/urfoundation/meso-miner/blob/main/CHANGELOG.md) and `releases/`: what changed in each release. Release notes before the `v2026...` ones are inherited from the 3.23-fix line.
-- [FORK_CHANGES.md](/urfoundation/meso-miner/blob/main/FORK_CHANGES.md): everything this fork changed compared with upstream.
-- [LOG_REFERENCE.md](/urfoundation/meso-miner/blob/main/LOG_REFERENCE.md): what each log line means.
-- [CODESTYLE.md](/urfoundation/meso-miner/blob/main/CODESTYLE.md), [AI.md](/urfoundation/meso-miner/blob/main/AI.md): conventions and a guide for AI assistants.
+- [CHANGELOG.md](https://github.com/urfoundation/meso-miner/blob/main/CHANGELOG.md) and `releases/`: what changed in each release. Release notes before the `v2026...` ones are inherited from the 3.23-fix line.
+- [FORK_CHANGES.md](https://github.com/urfoundation/meso-miner/blob/main/FORK_CHANGES.md): everything this fork changed compared with upstream.
+- [LOG_REFERENCE.md](https://github.com/urfoundation/meso-miner/blob/main/LOG_REFERENCE.md): what each log line means.
+- [CODESTYLE.md](https://github.com/urfoundation/meso-miner/blob/main/CODESTYLE.md), [AI.md](https://github.com/urfoundation/meso-miner/blob/main/AI.md): conventions and a guide for AI assistants.
 
 ## What was removed
 

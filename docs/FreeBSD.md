@@ -1,6 +1,6 @@
 # 😈 FreeBSD
 
-This page is the complete guide to running the URnetwork provider on FreeBSD (amd64 and arm64): install, the `rc.d` service, updates, the required sysctl tuning, and the platform differences you will run into. For the other platforms and the general installer, see the [Installation Guide](/urfoundation/meso-miner/wiki/Installation).
+This page is the complete guide to running the URnetwork provider on FreeBSD (amd64 and arm64): install, the `rc.d` service, updates, the required sysctl tuning, and the platform differences you will run into. For the other platforms and the general installer, see the [Installation Guide](https://github.com/urfoundation/meso-miner/wiki/Installation).
 
 The provider runs as an `rc.d` service named `urnetwork` under an unprivileged user. There is no hosted one-liner: fetch this repository's script and run it, and it downloads the FreeBSD release archive for your architecture.
 
