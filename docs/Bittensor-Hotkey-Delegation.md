@@ -35,7 +35,7 @@ So the delegation is a fallback. **If the hotkey's account already has a network
 
 ## When it starts
 
-A delegation earns from the operator's current epoch **plus 2**. It is never backdated. Sign early if an epoch matters to you, because epochs already under way are not covered.
+A new delegation starts no earlier than the operator's current epoch **plus 2**. If it replaces an earlier delegation, it may start later. The global consent must also cover the epoch. Sign early if an epoch matters to you, because epochs already under way are not covered.
 
 ## Quick recipe
 
@@ -84,7 +84,7 @@ Then `set`:
 
 The operator gets its own output line. If submission fails, the command exits 1 with `N of M authenticated operators do not adopt the head yet; set it again with the same --message and --signature`. Because the generation is already stored locally, a retry resubmits that head instead of signing a new one.
 
-Running the same `set` again is always safe:
+Running the same `set` again reuses the stored head:
 
 - It reuses the stored head and resubmits the chain and the delegation.
 - With `--coldkey_seed_file` and the same coldkey and epochs it prints `generation N is already stored for this coldkey and these epochs; resubmitting it` instead of signing a new generation.
@@ -140,7 +140,7 @@ provider wallet hotkey status [--hotkey_seed_file=<path>] [--operators-url=<url>
 - Generation 1 takes its subnet (chain, genesis hash and netuid) from the authenticated operator. Later generations keep it.
 - Without epoch flags, generation 1 covers epochs 0 through 65535. A later generation starts at the operator's current epoch plus 1, or just after the previous generation's start if that is later.
 - A delegation starts at the operator's current epoch plus 2, or just after the previous delegation's start if that is later.
-- By default, the window ends 65,535 epochs after its start. If you set both epoch flags, the window ends at the through epoch you choose. The through epoch can be at most 65,535 epochs after the from epoch.
+- The global consent window ends 65,535 epochs after its start by default. If you set both epoch flags, it ends at the through epoch you choose, at most 65,535 epochs after the from epoch. Each operator delegation has its own window ending 65,535 epochs after its start.
 
 ## Safety
 
