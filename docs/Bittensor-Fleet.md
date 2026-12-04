@@ -116,7 +116,7 @@ The broadcast is journaled under the provider state (exact SCALE bytes plus a tr
 provider fleet publish --manifest=/path/to/fleet-manifest.json --hotkey_seed_file=/path/to/hotkey.seed --substrate=<ws_url>
 ```
 
-There is no plan flag and no dry run for publish: it always writes. Before signing, it refuses a hotkey that is the subnet owner hotkey or whose UID holds a validator permit; the role is read at the finalized block it signs against and any read error refuses. Run it after `register`, and again whenever the manifest generation changes. Commitments are written in the tagged `urfleet1` (Raw40) format that the commitment oracle mirrors, so a fleet published before the tag holds an untagged commitment and must be republished with `provider fleet publish` before ~block 9,360,673.
+There is no plan flag and no dry run for publish: it always writes. Before signing, it refuses a hotkey that is the subnet owner hotkey or whose UID holds a validator permit; the role is read at the finalized block it signs against and any read error refuses. Run it after `register`, and again whenever the manifest generation changes. Commitments are written in the tagged `urfleet1` (Raw40) format that the commitment oracle mirrors, so a fleet published before the tag holds an untagged commitment and must republish with `provider fleet publish`. The earlier transition window ended around block 9,360,673.
 
 ## bind
 
