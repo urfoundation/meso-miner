@@ -3,7 +3,7 @@
 This page is for regular operators. You run URnetwork nodes and you may have heard about Bittensor Subnet 25 (SN25). Start here. Almost everyone can stop after one step.
 
 > [!NOTE]
-> Upstream is still changing the Bittensor side quickly. This page was checked against upstream sn `6ba0e1fc`, server `e25b2419`, connect `4493953f` and sdk `a3048a4e` (2026-11-28). If a command prints something different from what is shown here, trust the command.
+> Upstream is still changing the Bittensor side quickly. This page was checked against upstream sn `a6b058cd`, server `25a774ca`, connect `d8f5e842` and sdk `07d285aa` (2026-12-04). If a command prints something different from what is shown here, trust the command.
 
 ## The 30-second answer
 
