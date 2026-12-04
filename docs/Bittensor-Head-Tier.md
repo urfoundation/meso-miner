@@ -1,10 +1,10 @@
 # Bittensor Head Tier (Optional and Advanced)
 
 > [!IMPORTANT]
-> **Most operators should not do this.** Not doing it costs you nothing. If you have signed the network wallet consent (see the [Quick Start](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Quick-Start)), your nodes already earn in the pool. If you are not sure you want the head tier, you do not want it.
+> **Most operators should not do this.** Not doing it costs you nothing. A signed network wallet consent (see the [Quick Start](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Quick-Start)) lets eligible nodes earn in the pool. If you are not sure you want the head tier, you do not want it.
 
 > [!NOTE]
-> Checked against upstream sn `6ba0e1fc`, server `e25b2419`, connect `4493953f` and sdk `a3048a4e` (2026-11-28), and against [upstream's notices](https://github.com/urfoundation/sn/tree/main/mainnet/notices/). The numbers on this page come from the approved mainnet policy ([`deploy/mainnet/policy-v1.yml`](https://github.com/urfoundation/sn/blob/main/deploy/mainnet/policy-v1.yml) in sn) and those notices. Upstream still changes this area often, so read [Current status](#current-status) before you spend anything.
+> Checked against upstream sn `a6b058cd`, server `25a774ca`, connect `d8f5e842` and sdk `07d285aa` (2026-12-04), and against [upstream's notices](https://github.com/urfoundation/sn/tree/main/mainnet/notices/). The policy numbers on this page come from the approved mainnet policy ([`deploy/mainnet/policy-v1.yml`](https://github.com/urfoundation/sn/blob/main/deploy/mainnet/policy-v1.yml) in sn) and those notices. Upstream still changes this area often, so read [Current status](#current-status) before you spend anything.
 
 ## Should I even consider it?
 
