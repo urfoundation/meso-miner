@@ -18,13 +18,13 @@
 |---|---|---|
 | What it is | Your nodes earn inside URnetwork's shared pool. | You get your own seat (UID) on the subnet. |
 | What you do | Sign the consent once. | A long setup with keys, a fleet file, a burn and per-node binding. See [Head Tier](https://github.com/urfoundation/meso-miner/wiki/Bittensor-Head-Tier). |
-| How you are scored | By the work your nodes do in the pool: usage weighted by quality, with quality kept between 0.75 and 1.0. | By how many different IP ranges (/29 IPv4, /48 IPv6) your nodes served traffic through. |
-| How you are paid | Credited to your coldkey every epoch (7 days). A claim moves it to your wallet. | Paid directly to your hotkey every tempo (about 72 minutes). No claim. |
+| How you are scored | By eligible completed usage. Validators use usage and measured quality to weight operator pools. | By how many different IP ranges (/29 IPv4, /48 IPv6) your nodes served traffic through. |
+| How you are paid | Eligible earnings accrue by epoch (about 7 days). After settlement, a claim moves them to your wallet. | Paid directly to your hotkey every tempo (about 72 minutes). No claim. |
 | Where the money waits | In the settlement vault contract (`STSettlementVault` for v1, `STSettlementVault2` for v2). | Nowhere. It is paid by the network. |
 | Up-front cost | None. | A registration burn plus gas, and you can lose the seat. |
 | Earnings promise | None is promised. A share that rounds to zero pays nothing. | None is promised. The seat can be lost. |
 
-If your head seat is lost, your nodes fall back to the pool. A node earns in only one tier at a time.
+A node earns in only one tier at a time. A binding to a live head UID that is active at either epoch boundary excludes the node from that epoch’s pool payout. If the head seat is lost, the node can return to the pool.
 
 ## Claims, explained simply
 
