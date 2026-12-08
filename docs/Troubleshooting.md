@@ -244,6 +244,11 @@ Adding and managing proxies is covered in [Adding Proxies](https://github.com/ur
 
 Docker bridges provide only IPv4 by default, so a container runs IPv4-only unless you use host networking or set up an IPv6 network. See [Docker IPv6](https://github.com/urfoundation/meso-miner/wiki/Docker-Deployment#ipv6) and [Dual-Stack and IPv6 Support](https://github.com/urfoundation/meso-miner/wiki/Dual-Stack).
 
+### Connections fail since the Chrome TLS hello became the default
+
+New connections present a Chrome TLS hello. A proxy, firewall or middlebox that mishandles a large hello can refuse it. Run `urnet-tools status` and read the `tls hello` row to see the mode in force. To return to Go's own hello without a restart, run `urnet-tools set tls-hello go`, or set `URNETWORK_TLS_HELLO=go` in the provider's environment. Open connections keep the hello they made, and new ones follow the change.
+
+
 ### Egress interface pin failures
 
 **Windows:** when an egress interface is selected, `connect: could not pin the socket's ipv6 traffic to the egress interface` means the IPv6 socket could not be pinned although the IPv4 option worked. The dial fails and does not fall back to an unpinned route. Check that the selected interface still exists and supports IPv6. The related `connect: could not read the socket family` error also fails the dial.
