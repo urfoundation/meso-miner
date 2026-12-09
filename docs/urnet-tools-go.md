@@ -433,9 +433,11 @@ a receipt before it deletes it. The guarantee covers a process crash. It does no
 cover power loss. The queue never stops the provider. A queued change it cannot
 commit stays in its claimed file and is retried on the next start or the next
 command, and a queued value for a key a newer socket command wrote is superseded
-and never replayed. One refusal remains: when the provider cannot lock the queue
-file, or cannot read or rewrite it, it refuses that one command with an
-error that names the queue file and the state directory. A claimed file that cannot
+and never replayed. Two refusals remain: when the provider cannot lock the queue
+file, or cannot read or rewrite it, and when it cannot list the claimed
+override files. It refuses that one command and applies nothing. The
+error names the queue file and the state directory. Check the permissions of
+the state directory and the open file limit of the provider. A claimed file that cannot
 be read as a list of changes is left in place for inspection and reported once per
 start. `get`, `status` and the other read commands always answer.
 
