@@ -8,7 +8,34 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func tryFileLock(queue string) (func(), error) {
+	timer := time.NewTimer(500 * time.Millisecond)
+	defer timer.Stop()
+	type result struct {
+		release func()
+		err     error
+	}
+	ready := make(chan result, 1)
+	go func() {
+		release, err := acquirePendingOverridesLock(queue)
+		ready <- result{release: release, err: err}
+	}()
+	select {
+	case got := <-ready:
+		return got.release, got.err
+	case <-timer.C:
+		go func() {
+			got := <-ready
+			if got.release != nil {
+				got.release()
+			}
+		}()
+		return nil, fmt.Errorf("queue lock is held")
+	}
+}
 
 func triageG2StateDir(t *testing.T) string {
 	t.Helper()
