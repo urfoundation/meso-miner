@@ -362,8 +362,22 @@ var effectiveRAMLimit = func() (int64, bool) {
 	return connect.EffectiveRAMLimitKnown()
 }
 
+// effectiveTurboProfile is URNETWORK_PROFILE with the short aliases v4 and v8,
+// which the control socket accepts, mapped onto the tier names. Case and
+// surrounding space are ignored.
+func effectiveTurboProfile() string {
+	switch profile := strings.ToLower(strings.TrimSpace(os.Getenv("URNETWORK_PROFILE"))); profile {
+	case "v4":
+		return "turbo-v4"
+	case "v8":
+		return "turbo-v8"
+	default:
+		return profile
+	}
+}
+
 func applyTurboSettings(clientSettings *connect.ClientSettings, localUserNatSettings *connect.LocalUserNatSettings) {
-	profile := os.Getenv("URNETWORK_PROFILE")
+	profile := effectiveTurboProfile()
 	var windowSize uint32
 	var queueBytes connect.ByteCount
 	switch profile {
@@ -3620,9 +3634,7 @@ func provide(opts docopt.Opts) {
 		applyLowmodeSettings(clientSettings, localUserNatSettings)
 		applyTurboSettings(clientSettings, localUserNatSettings)
 
-		profile := os.Getenv("URNETWORK_PROFILE")
-
-		applyTurboMemoryLimit(profile, maxMemory)
+		applyTurboMemoryLimit(effectiveTurboProfile(), maxMemory)
 		applyEcoSettings(maxMemory)
 		ensureMemoryLimit(maxMemory)
 		// First proxy goroutine: the tier/profile limits are in place now, so
@@ -4536,7 +4548,7 @@ func provide(opts docopt.Opts) {
 		<-ctx.Done()
 	}()
 
-	if profile := os.Getenv("URNETWORK_PROFILE"); profile == "turbo-v4" || profile == "turbo-v8" {
+	if profile := effectiveTurboProfile(); profile == "turbo-v4" || profile == "turbo-v8" {
 		var windowMiB, queueMiB uint32
 		switch profile {
 		case "turbo-v4":

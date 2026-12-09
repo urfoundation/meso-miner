@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/connect"
 )
 
 // round3StateDir points HOME at a temp directory and returns the state
@@ -223,5 +225,25 @@ func TestRejectedArchiveKeepsAnOrdinaryValueWhole(t *testing.T) {
 	}
 	if !strings.Contains(string(data), fmt.Sprintf("%q", value)) {
 		t.Fatal("a value inside the set limit was cut")
+	}
+}
+
+// The short aliases name the same tiers everywhere, the buffer sizing included.
+func TestTurboProfileAliasSizesTheDevice(t *testing.T) {
+	t.Setenv("GOGC", "100") // keeps applyTurboSettings from changing the GC target
+	size := func(profile string) (uint32, connect.ByteCount) {
+		t.Setenv("URNETWORK_PROFILE", profile)
+		clientSettings := connect.DefaultClientSettings()
+		natSettings := connect.DefaultLocalUserNatSettings()
+		applyTurboSettings(clientSettings, natSettings)
+		return uint32(natSettings.TcpBufferSettings.MaxWindowSize), clientSettings.WebRtcSettings.ReceiveBufferSize
+	}
+	for alias, canonical := range map[string]string{"v4": "turbo-v4", "v8": "turbo-v8", " TURBO-V4 ": "turbo-v4"} {
+		wantWindow, wantWebRtc := size(canonical)
+		gotWindow, gotWebRtc := size(alias)
+		if gotWindow != wantWindow || gotWebRtc != wantWebRtc {
+			t.Errorf("profile %q sized window=%d webrtc=%d, want %q's %d and %d",
+				alias, gotWindow, gotWebRtc, canonical, wantWindow, wantWebRtc)
+		}
 	}
 }
