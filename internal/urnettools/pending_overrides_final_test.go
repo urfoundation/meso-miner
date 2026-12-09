@@ -54,6 +54,14 @@ func TestReadStoredControlValueDoesNotBlockOnAFifo(t *testing.T) {
 	}
 }
 
+func TestQueryControlOverrideDoesNotBlockOnAFifoQueue(t *testing.T) {
+	dir := t.TempDir()
+	plantFifo(t, dir, "pending_overrides.json")
+	within(t, "queryControlOverride", func() {
+		_, _, _, _ = queryControlOverride(Provider{StateDir: dir}, "node_name")
+	})
+}
+
 func TestReadStoredControlValueReportsACorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, providerStateFile), []byte("{not json"), 0o600); err != nil {

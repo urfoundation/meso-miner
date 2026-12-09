@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -32,5 +33,36 @@ func TestTriageG1FifoClaimDoesNotBlockThePlan(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("planControlOverlay blocked opening a FIFO under a claim name")
+	}
+}
+
+func TestTriageG1BeginQueueDrainRefusesFifoBeforeSuperseding(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir := filepath.Join(home, ".urnetwork")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	queue := filepath.Join(dir, controlQueueFile)
+	if err := syscall.Mkfifo(queue, 0o600); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := newControlState().beginQueueDrain(map[string]bool{"node_name": true})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("beginQueueDrain accepted a FIFO queue")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("beginQueueDrain blocked opening a FIFO queue")
+	}
+	info, err := os.Lstat(queue)
+	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("queue changed after rejected drain (info %v, err %v)", info, err)
 	}
 }
