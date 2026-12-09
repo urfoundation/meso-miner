@@ -114,6 +114,26 @@ func TestTriageG1UnreadableUnreceiptedClaimStillBlocks(t *testing.T) {
 	}
 }
 
+func TestTriageG1ClaimDirectoryDoesNotBlockFreshQueue(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(controlClaimPath(dir, 1, triageG1ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, controlQueueFile), []byte(`[{"op":"set","key":"node_name","value":"fresh"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plan := planControlOverlay(dir, nil)
+	if plan.StopErr != nil {
+		t.Fatalf("claim directory stopped fresh queue planning: %v", plan.StopErr)
+	}
+	if len(plan.Batches) != 1 || plan.Batches[0].Claim != nil || len(plan.Batches[0].Ops) != 1 {
+		t.Fatalf("fresh queue plan = %+v, want its single batch", plan.Batches)
+	}
+	if len(plan.Invalid) != 1 {
+		t.Fatalf("invalid claim names = %v, want the directory reported", plan.Invalid)
+	}
+}
+
 // L10, L24, L43, L54, G73, G85: claims that are provably malformed hold no
 // value and must not count toward the live bound.
 func TestTriageG1MalformedClaimsDoNotFillTheBound(t *testing.T) {
