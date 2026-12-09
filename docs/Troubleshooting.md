@@ -314,6 +314,9 @@ urnet-tools logs | grep -E '\[control\]|\[identity\]'
 | :--- | :--- |
 | `⚙️ [control] set <key>=<v> (was <old>)` | Applied live. Nothing more to do. |
 | `⚙️ [control] applied N queued override(s) from <file>: <keys>` | The provider was stopped when you ran the command. The change was queued and applied when it started (the file is the claimed queue file it came from). |
+| `[control] skipped queued override (key=<k> op=<op>) from <file>: a later socket write changed the same key` | A command on the control socket wrote this key after the change was queued, so the queued value is not applied. Nothing to do. |
+| `[control] <error>, leaving <file> in place for inspection` | The provider cannot tell whether this claimed file was already applied, or cannot read it. It does not apply anything newer over it. Keep the file and ask for help with its name and the line. |
+| `❌ [control] set <key>=<v> refused: cannot lock the control queue ...` | The provider could not lock or rewrite the queue file. The error names the queue file and the state directory. Check the owner and the mode of both. |
 | `⚠️ [control] ... persisted but live apply failed ...` | Saved, and it takes effect on the next restart. The live part failed. |
 | `❌ [control] set <key>=<v> rejected: ...` | Not applied. The message says why. |
 | `🏷️ [identity] dashboard label changed: ... -> ...` | A `rename` or `show-ip` change reached the platform. |

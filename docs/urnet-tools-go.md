@@ -426,12 +426,18 @@ installer's shell helpers cannot lose each other's writes) and merged atomically
 on the next start. The queue and the live socket are ordered by that same lock:
 a socket `set`, `clear` or `proxy audit on|off` first applies the older queued
 changes, then the one you just sent, so the newer value is the one the next start
-keeps. The provider never refuses a change because of the queue and never stops
-for it: a queued change it cannot commit stays on disk and is retried on the next
-start (or the next command), and a queued value for a key a newer socket command
-wrote is superseded rather than replayed. A claimed file that cannot be read as a
-list of changes is left in place for inspection and reported once per start;
-`get`, `status` and the other read commands always answer.
+keeps. A queued value is applied once, even when the provider is killed, restarted or hot
+swapped at any point. The provider renames the queue to
+`pending_overrides.claimed.<seq>.<id>`, applies that file, and saves the values with
+a receipt before it deletes it. The guarantee covers a process crash. It does not
+cover power loss. The queue never stops the provider. A queued change it cannot
+commit stays in its claimed file and is retried on the next start or the next
+command, and a queued value for a key a newer socket command wrote is superseded
+and never replayed. One refusal remains: when the provider cannot lock the queue
+file, or cannot rewrite a queue it cannot read, it refuses that one command with an
+error that names the queue file and the state directory. A claimed file that cannot
+be read as a list of changes is left in place for inspection and reported once per
+start. `get`, `status` and the other read commands always answer.
 
 **Confirming the change registered.** The CLI's exit code only tells you the
 request was accepted. The provider logs the change itself, which is the
