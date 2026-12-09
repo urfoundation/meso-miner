@@ -28,12 +28,26 @@ type configMeta struct {
 	SetAt  time.Time `json:"set_at,omitempty"`
 }
 
+// controlClaimReceipt identifies a claimed queue file whose effects have been
+// persisted. Sequence numbers establish ordering; IDs prevent a different
+// file with the same sequence from being mistaken for an applied claim.
+type controlClaimReceipt struct {
+	Seq uint64 `json:"seq"`
+	ID  string `json:"id"`
+}
+
+type controlAppliedClaims struct {
+	HighWater uint64                `json:"high_water"`
+	Receipts  []controlClaimReceipt `json:"receipts,omitempty"`
+}
+
 // controlStateEnvelope is the v2 on-disk format for provider_state.json.
 // It wraps the values map with a version tag and per-key metadata.
 type controlStateEnvelope struct {
-	Version int                   `json:"version"`
-	Values  map[string]string     `json:"values"`
-	Meta    map[string]configMeta `json:"meta,omitempty"`
+	Version       int                   `json:"version"`
+	Values        map[string]string     `json:"values"`
+	Meta          map[string]configMeta `json:"meta,omitempty"`
+	AppliedClaims *controlAppliedClaims `json:"applied_claims,omitempty"`
 }
 
 // controlState is the provider's own in-memory record of every runtime
@@ -45,9 +59,10 @@ type controlStateEnvelope struct {
 // file apply. All access goes through this type's methods, which hold mu for
 // their whole body.
 type controlState struct {
-	mu     sync.RWMutex
-	values map[string]string
-	meta   map[string]configMeta
+	mu            sync.RWMutex
+	values        map[string]string
+	meta          map[string]configMeta
+	appliedClaims *controlAppliedClaims
 	// passthrough preserves unrecognized keys from v2 envelopes across
 	// load -> persist round-trips so a rollback doesn't drop them.
 	passthroughValues map[string]string
@@ -387,12 +402,16 @@ func (s *controlState) replaceAll(values map[string]string) {
 }
 
 // replaceAllWithMeta swaps both values and meta under the write lock.
-// Used by the HotSwap path when a full v2 reload is available.
-func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta) {
+// Used by the HotSwap path when a full v2 reload is available. claims is the
+// reload's applied claim receipts: the envelope carries them, so the adopted
+// state must too, or a claimed file whose receipt proves it landed would look
+// unproven to the next merge and be replayed over a newer acknowledged value.
+func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta, claims *controlAppliedClaims) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.values = values
 	s.meta = meta
+	s.appliedClaims = claims
 	// Preserve passthrough maps — loadControlState already loaded them
 	// from disk; resetting here would drop forward-compatible keys.
 }
@@ -428,10 +447,16 @@ func (s *controlState) snapshotV2() controlStateEnvelope {
 	for k, m := range s.passthroughMeta {
 		meta[k] = m
 	}
+	var claims *controlAppliedClaims
+	if s.appliedClaims != nil {
+		claims = &controlAppliedClaims{HighWater: s.appliedClaims.HighWater,
+			Receipts: append([]controlClaimReceipt(nil), s.appliedClaims.Receipts...)}
+	}
 	return controlStateEnvelope{
-		Version: 2,
-		Values:  vals,
-		Meta:    meta,
+		Version:       2,
+		Values:        vals,
+		Meta:          meta,
+		AppliedClaims: claims,
 	}
 }
 
@@ -534,6 +559,7 @@ func loadControlState() (*controlState, error) {
 	// Try v2 envelope first (detected by "version" field).
 	var envelope controlStateEnvelope
 	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Version > 0 {
+		s.appliedClaims = envelope.AppliedClaims
 		for k, v := range envelope.Values {
 			if controlKeys[k] {
 				s.values[k] = v
