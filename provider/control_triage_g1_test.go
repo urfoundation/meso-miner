@@ -134,6 +134,22 @@ func TestTriageG1ClaimDirectoryDoesNotBlockFreshQueue(t *testing.T) {
 	}
 }
 
+func TestTriageG1PlanDoesNotRetainLandedClaimOps(t *testing.T) {
+	dir := t.TempDir()
+	claim := controlClaimPath(dir, 1, triageG1ID)
+	if err := os.WriteFile(claim, []byte(`[{"op":"set","key":"node_name","value":"landed"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	receipts := &controlAppliedClaims{HighWater: 1, Receipts: []controlClaimReceipt{{Seq: 1, ID: triageG1ID}}}
+	plan := planControlOverlay(dir, receipts)
+	if plan.StopErr != nil || len(plan.Batches) != 1 {
+		t.Fatalf("landed claim plan = %+v, stop = %v", plan.Batches, plan.StopErr)
+	}
+	if !plan.Batches[0].Landed || plan.Batches[0].Claim == nil || len(plan.Batches[0].Ops) != 0 {
+		t.Fatalf("landed claim retained decoded ops: %+v", plan.Batches[0])
+	}
+}
+
 // L10, L24, L43, L54, G73, G85: claims that are provably malformed hold no
 // value and must not count toward the live bound.
 func TestTriageG1MalformedClaimsDoNotFillTheBound(t *testing.T) {
