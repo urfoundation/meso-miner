@@ -434,7 +434,7 @@ cover power loss. The queue never stops the provider. A queued change it cannot
 commit stays in its claimed file and is retried on the next start or the next
 command, and a queued value for a key a newer socket command wrote is superseded
 and never replayed. One refusal remains: when the provider cannot lock the queue
-file, or cannot rewrite a queue it cannot read, it refuses that one command with an
+file, or cannot read or rewrite it, it refuses that one command with an
 error that names the queue file and the state directory. A claimed file that cannot
 be read as a list of changes is left in place for inspection and reported once per
 start. `get`, `status` and the other read commands always answer.

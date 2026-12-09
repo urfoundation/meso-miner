@@ -145,7 +145,7 @@ A start takes the queue in one step. It renames `pending_overrides.json` to `pen
 
 The guarantee covers a process crash (a kill at any point). It does not cover power loss. The provider syncs the state directory after it renames or deletes a claimed file, but a power cut can still leave a file in the state it had before.
 
-The queue never stops the provider. A command that touches the queue can only be refused when the provider cannot lock or rewrite the queue file (see the last row of the table below).
+The queue never stops the provider. A command that touches the queue can only be refused when the provider cannot lock, read or rewrite the queue file (see the last row of the table below).
 
 | Line | Meaning |
 |---|---|
@@ -175,7 +175,7 @@ The queue never stops the provider. A command that touches the queue can only be
 | `carrier live apply failed` | The extender role could not be replaced after the setting changed. The stored value still applies on the next start. |
 | `not appending to pending_overrides.rejected.json: it is not readable as a list of rejected overrides` | That file was left untouched for inspection. The values of the batch still apply and the claimed file stays until the refusals can be archived. |
 | `not appending to pending_overrides.rejected.json: the archive cannot be read` | The archive could not be read, so it was left untouched rather than overwritten. The values of the batch still apply and the claimed file stays until the refusals can be archived. |
-| `❌ set <key>=<value> refused: cannot lock the control queue <file> in state directory <dir>: <error>` or `... refused: the control queue <file> in state directory <dir> holds overrides this process could not settle or rewrite: <error>` | The only refusal that remains. The provider could not lock the queue, or could not rewrite a queue it cannot read or parse. That one command is refused and the error names the queue file and the state directory. The same error comes back for `clear` and `proxy audit`. Reads keep answering and the provider keeps serving. |
+| `❌ set <key>=<value> refused: cannot lock the control queue <file> in state directory <dir>: <error>` or `... refused: the control queue <file> in state directory <dir> holds overrides this process could not settle or rewrite: <error>` | The only refusal that remains. The provider could not lock the queue, could not read the queue file, or could not rewrite it. A queue file that is not valid JSON does not cause a refusal. That one command is refused and the error names the queue file and the state directory. The same error comes back for `clear` and `proxy audit`. Reads keep answering and the provider keeps serving. |
 | `🔒 rejected connection` | A peer that does not own this provider tried to use the control socket. |
 
 > [!NOTE]
