@@ -353,7 +353,11 @@ func (s *controlState) beginQueueDrain(keys map[string]bool) (*controlMutationDr
 	// Keep the bytes the rewrite is about to remove: if this mutation's own
 	// persist fails, the queued value it superseded must come back. A mutation
 	// nobody acknowledged must not take a queued value with it.
-	backup, existed := readControlQueueFile(path)
+	backup, existed, err := readControlQueueFile(path)
+	if err != nil {
+		release()
+		return &controlMutationDrain{Effects: drain.Effects}, fmt.Errorf("the control queue %s in state directory %s cannot be read safely: %w", path, dir, err)
+	}
 	changed, err := supersedeFreshQueueOps(path, keys)
 	if err != nil {
 		release()
@@ -379,12 +383,15 @@ func (s *controlState) beginQueueDrain(keys map[string]bool) (*controlMutationDr
 
 // readControlQueueFile returns the fresh queue file's bytes, the restore point
 // a mutation whose own persist fails needs.
-func readControlQueueFile(path string) ([]byte, bool) {
+func readControlQueueFile(path string) ([]byte, bool, error) {
 	data, err := readRegularControlFile(path)
 	if err != nil {
-		return nil, false
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
 	}
-	return data, true
+	return data, true, nil
 }
 
 // restoreFreshQueue puts the fresh queue file back the way the drain found it.

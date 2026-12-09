@@ -150,6 +150,13 @@ func TestTriageG1PlanDoesNotRetainLandedClaimOps(t *testing.T) {
 	}
 }
 
+func TestReadControlQueueFileReportsReadError(t *testing.T) {
+	_, _, err := readControlQueueFile(t.TempDir())
+	if err == nil {
+		t.Fatal("readControlQueueFile hid an error reading a non-file path")
+	}
+}
+
 // L10, L24, L43, L54, G73, G85: claims that are provably malformed hold no
 // value and must not count toward the live bound.
 func TestTriageG1MalformedClaimsDoNotFillTheBound(t *testing.T) {
