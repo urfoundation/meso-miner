@@ -1,0 +1,150 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// stateDirFor is the directory the queue and provider_state.json share under a
+// redirected HOME.
+func stateDirFor(home string) string {
+	return filepath.Join(home, ".urnetwork")
+}
+
+// onlyClaimPath returns the one claimed batch left in dir. It fails when there
+// is none or more than one, which is itself the invariant under test: a merge
+// never leaves two live claims behind.
+func onlyClaimPath(t *testing.T, dir string) string {
+	t.Helper()
+	claims, err := listControlClaims(dir)
+	if err != nil {
+		t.Fatalf("list claims: %v", err)
+	}
+	if len(claims) != 1 {
+		t.Fatalf("claimed files = %d, want 1", len(claims))
+	}
+	return claims[0].Path
+}
+
+// A queued op is applied from a claimed file, never from the queue in place:
+// the queue is renamed first, so a crash in the middle leaves a file the next
+// start can tell apart from a fresh command. The receipt is persisted with the
+// value and the claimed file is removed once it is.
+func TestMergeClaimsTheQueueBeforeApplyingIt(t *testing.T) {
+	home := withTempHome(t)
+	dir := stateDirFor(home)
+	writePendingOverrides(t, home, `[{"op":"set","key":"proxy_url_max","value":"7"}]`)
+
+	state := newControlState()
+	applied := mergePendingOverrides(state)
+	if len(applied) != 1 || applied[0].Key != "proxy_url_max" || applied[0].Value != "7" {
+		t.Fatalf("applied = %+v, want the one queued op", applied)
+	}
+	if v, ok := state.get("proxy_url_max"); !ok || v != "7" {
+		t.Fatalf("value = %q (%v), want 7", v, ok)
+	}
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 0 {
+		t.Fatalf("claimed files after the commit = %+v (err %v), want none", claims, err)
+	}
+	reloaded, err := loadControlState()
+	if err != nil {
+		t.Fatalf("loadControlState: %v", err)
+	}
+	if v, ok := reloaded.get("proxy_url_max"); !ok || v != "7" {
+		t.Fatalf("persisted value = %q (%v), want 7", v, ok)
+	}
+	if reloaded.appliedClaims == nil || len(reloaded.appliedClaims.Receipts) != 1 ||
+		reloaded.appliedClaims.Receipts[0].Seq != 1 || reloaded.appliedClaims.HighWater != 1 {
+		t.Fatalf("receipts = %+v, want sequence 1 with high-water 1", reloaded.appliedClaims)
+	}
+
+	// A second start applies nothing: there is no queue and no claimed file.
+	reloaded2, err := loadControlState()
+	if err != nil {
+		t.Fatalf("loadControlState: %v", err)
+	}
+	if applied := mergePendingOverrides(reloaded2); len(applied) != 0 {
+		t.Fatalf("second start applied %+v, want nothing", applied)
+	}
+}
+
+// The merge applies values under txMu and hands the live part back: a carrier
+// restart drains roles and must never run inside that lock.
+func TestMergeReturnsLiveEffectsWithoutRunningThem(t *testing.T) {
+	home := withTempHome(t)
+	writePendingOverrides(t, home, `[{"op":"set","key":"gomemlimit","value":"512MiB"},{"op":"set","key":"extender_udp443","value":"off"}]`)
+	calls := stubLiveSideEffect(t)
+	restarts := 0
+	orig := restartExtenderCarriers
+	restartExtenderCarriers = func() error {
+		restarts++
+		return nil
+	}
+	t.Cleanup(func() { restartExtenderCarriers = orig })
+
+	state := newControlState()
+	applied := mergePendingOverrides(state)
+	if len(calls()) != 0 || restarts != 0 {
+		t.Fatalf("merge ran the live part itself: %d live apply(s), %d restart(s)", len(calls()), restarts)
+	}
+	if len(applied) != 2 || !applied[1].RestartCarrier {
+		t.Fatalf("applied = %+v, want two ops with the carrier restart on the second", applied)
+	}
+
+	applyMergedOverrideEffects(state, applied)
+	if got := calls(); len(got) != 2 || got[0].Key != "gomemlimit" || got[1].Key != "extender_udp443" {
+		t.Fatalf("live applies after the caller ran them = %+v", got)
+	}
+	if restarts != 1 {
+		t.Fatalf("carrier restarts = %d, want 1", restarts)
+	}
+}
+
+// A claimed file at or below the receipt high-water mark without a matching
+// receipt cannot be told apart from a file whose value was already committed
+// under a different id. The merge must leave it alone and say so rather than
+// replay it, and it must not claim a newer batch on top of it either.
+func TestMergeLeavesAClaimWithoutAReceipt(t *testing.T) {
+	home := withTempHome(t)
+	dir := stateDirFor(home)
+	const idA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const idB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	writePendingOverrides(t, home, `[{"op":"set","key":"node_name","value":"nyc-1"}]`)
+	claimPath := controlClaimPath(dir, 1, idA)
+	if err := os.WriteFile(claimPath, []byte(`[{"op":"set","key":"proxy_url_max","value":"7"}]`), 0o600); err != nil {
+		t.Fatalf("write claimed file: %v", err)
+	}
+
+	state := newControlState()
+	state.appliedClaims = &controlAppliedClaims{HighWater: 1, Receipts: []controlClaimReceipt{{Seq: 1, ID: idB}}}
+	mergePendingOverrides(state)
+
+	if v, ok := state.get("proxy_url_max"); ok {
+		t.Fatalf("a claim without a matching receipt was replayed as %q", v)
+	}
+	if _, err := os.Stat(claimPath); err != nil {
+		t.Fatalf("the unmatched claimed file was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pending_overrides.json")); err != nil {
+		t.Fatalf("a newer batch was claimed on top of the backlog: %v", err)
+	}
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 1 {
+		t.Fatalf("claimed files = %+v (err %v), want the one unmatched file", claims, err)
+	}
+
+	// With the receipt that proves the batch landed, the next read removes it
+	// without applying it again, and only then claims the fresh queue.
+	state.dropClaimReceipt(1, idB)
+	state.recordClaimReceipt(1, idA)
+	mergePendingOverrides(state)
+	if v, ok := state.get("proxy_url_max"); ok {
+		t.Fatalf("a receipted claim was replayed as %q", v)
+	}
+	if v, ok := state.get("node_name"); !ok || v != "nyc-1" {
+		t.Fatalf("fresh queue after the receipted claim = %q (%v), want nyc-1", v, ok)
+	}
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 0 {
+		t.Fatalf("claimed files after the receipted clean-up = %+v (err %v), want none", claims, err)
+	}
+}

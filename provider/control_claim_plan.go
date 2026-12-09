@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -112,6 +113,135 @@ func listControlClaims(dir string) ([]controlClaimFile, error) {
 		}
 	}
 	return claims, nil
+}
+
+// controlClaimPath is the on-disk name a claim with this sequence and id has.
+func controlClaimPath(dir string, seq uint64, id string) string {
+	return filepath.Join(dir, fmt.Sprintf("%s%020d.%s", controlClaimPrefix, seq, id))
+}
+
+// readControlClaimOps reads one claimed batch. A file that is not a list of ops
+// is an error: the caller leaves it in place rather than deleting a batch it
+// could not read.
+func readControlClaimOps(path string) ([]pendingOp, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var ops []pendingOp
+	if err := json.Unmarshal(data, &ops); err != nil {
+		return nil, err
+	}
+	return ops, nil
+}
+
+// removeControlClaim deletes a claimed file once its batch is committed or
+// proven receipted. A missing file is success: the delete may already have
+// happened before a crash.
+func removeControlClaim(path string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// controlValuesSnapshot is the value map and metadata as they were before a
+// claimed batch was applied, kept for the rollback a failed persist needs: a
+// later persist must never write this batch's values without its receipt.
+type controlValuesSnapshot struct {
+	values map[string]string
+	meta   map[string]configMeta
+}
+
+// snapshotValues copies values and meta under the read lock. The caller holds
+// txMu, so no other transaction can change them while the snapshot is in use.
+func (s *controlState) snapshotValues() controlValuesSnapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	snap := controlValuesSnapshot{
+		values: make(map[string]string, len(s.values)),
+		meta:   make(map[string]configMeta, len(s.meta)),
+	}
+	for k, v := range s.values {
+		snap.values[k] = v
+	}
+	for k, m := range s.meta {
+		snap.meta[k] = m
+	}
+	return snap
+}
+
+// restoreValues puts the value map and meta back the way snapshotValues found
+// them. The batch's values and provenance are undone together; the passthrough
+// sections are untouched because a batch never writes them.
+func (s *controlState) restoreValues(snap controlValuesSnapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values = snap.values
+	s.meta = snap.meta
+}
+
+// claimReceipts returns a copy of the receipts for the claim sequence
+// assignment. The caller must not hold txMu: claimControlQueue runs before the
+// batch transaction.
+func (s *controlState) claimReceipts() *controlAppliedClaims {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.appliedClaims == nil {
+		return nil
+	}
+	return &controlAppliedClaims{
+		HighWater: s.appliedClaims.HighWater,
+		Receipts:  append([]controlClaimReceipt(nil), s.appliedClaims.Receipts...),
+	}
+}
+
+// recordClaimReceipt marks the batch committed. It is called under txMu, before
+// the persist that writes the receipt, so values and receipt land together.
+func (s *controlState) recordClaimReceipt(seq uint64, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.appliedClaims == nil {
+		s.appliedClaims = &controlAppliedClaims{}
+	}
+	if seq > s.appliedClaims.HighWater {
+		s.appliedClaims.HighWater = seq
+	}
+	for _, receipt := range s.appliedClaims.Receipts {
+		if receipt.Seq == seq && receipt.ID == id {
+			return
+		}
+	}
+	s.appliedClaims.Receipts = append(s.appliedClaims.Receipts, controlClaimReceipt{Seq: seq, ID: id})
+}
+
+// dropClaimReceipt forgets one receipt, for the rollback after a failed
+// persist: nothing was committed, so the receipt must not outlive the attempt.
+func (s *controlState) dropClaimReceipt(seq uint64, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.appliedClaims == nil {
+		return
+	}
+	kept := s.appliedClaims.Receipts[:0]
+	for _, receipt := range s.appliedClaims.Receipts {
+		if receipt.Seq == seq && receipt.ID == id {
+			continue
+		}
+		kept = append(kept, receipt)
+	}
+	s.appliedClaims.Receipts = kept
+}
+
+// dropClaimedFile removes a committed or receipted claimed file and forgets its
+// receipt: once the file is gone nothing can be replayed from it, and the
+// high-water mark keeps the sequence monotonic without it.
+func (s *controlState) dropClaimedFile(claim controlClaimFile) error {
+	if err := removeControlClaim(claim.Path); err != nil {
+		return err
+	}
+	s.dropClaimReceipt(claim.Seq, claim.ID)
+	return nil
 }
 
 // claimApplied requires the matching ID even below the high-water mark. A

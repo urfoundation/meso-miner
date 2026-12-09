@@ -66,18 +66,46 @@ type mergedPendingOverride struct {
 // op between the merge's read and its delete, the window the lock closes.
 var pendingOverridesAfterReadHook func()
 
+// controlClaimStageHook is nil in production. Tests set it to observe or to
+// fault-inject the durable steps of a claimed batch: the merge calls it with
+// "after-claim" and the batch commit with "after-apply", "after-archive" and
+// "after-persist". A non-nil error stops the commit at that point with nothing
+// undone, the way a process crash does, so the test can restart and prove the
+// next start neither loses nor replays the batch.
+var controlClaimStageHook func(stage string, claim *controlClaimFile) error
+
+// controlClaimStages names the injection points in the order they run.
+const (
+	controlClaimAfterClaim   = "after-claim"
+	controlClaimAfterApply   = "after-apply"
+	controlClaimAfterArchive = "after-archive"
+	controlClaimAfterPersist = "after-persist"
+	// controlClaimBeforeDelete stops the commit after the receipt is durable
+	// and before the claimed file is removed: the state a failed delete leaves
+	// behind.
+	controlClaimBeforeDelete = "before-delete"
+)
+
+func runControlClaimStageHook(stage string, claim *controlClaimFile) error {
+	if controlClaimStageHook == nil {
+		return nil
+	}
+	return controlClaimStageHook(stage, claim)
+}
+
 func mergePendingOverrides(state *controlState) []mergedPendingOverride {
 	path, err := pendingOverridesPath()
 	if err != nil {
 		return nil
 	}
+	dir := filepath.Dir(path)
 
 	// Ensure the state dir exists so the lock file can be created — mirrors
 	// queuePendingOverride, which does os.MkdirAll before locking. On a fresh
 	// box with no ~/.urnetwork yet, this makes the whole merge a clean no-op
 	// instead of failing the lock acquire on a missing parent dir.
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		tlog("[control] failed to create %s dir, skipping merge: %s\n", filepath.Dir(path), err)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		tlog("[control] failed to create %s dir, skipping merge: %s\n", dir, err)
 		return nil
 	}
 
@@ -88,72 +116,156 @@ func mergePendingOverrides(state *controlState) []mergedPendingOverride {
 	}
 	defer release()
 
+	var appliedAll []mergedPendingOverride
+
+	// A claimed file is the record of a batch from the rename until the
+	// receipt that proves it landed is persisted. Drain them first, in
+	// sequence order, and never claim a fresh queue on top of one that is
+	// still unresolved: applying a newer batch over an older one is how a
+	// value gets replayed out of order.
+	claims, err := listControlClaims(dir)
+	if err != nil {
+		tlog("[control] cannot read the claimed queue files in %s, leaving the queue in place: %s\n", dir, err)
+		return nil
+	}
+	receipts := state.claimReceipts()
+	for _, claim := range claims {
+		landed, err := claimApplied(claim, receipts)
+		if err != nil {
+			// Fail safe: a file without a matching receipt is never applied a
+			// second time on the strength of its sequence alone.
+			tlog("[control] %s\n", err)
+			return appliedAll
+		}
+		if landed {
+			if err := state.dropClaimedFile(claim); err != nil {
+				tlog("[control] could not remove the claimed queue file %s whose receipt is already persisted: %s\n", claim.Path, err)
+				continue
+			}
+			tlog("[control] removed the claimed queue file %s, already applied\n", claim.Path)
+			continue
+		}
+		ops, err := readControlClaimOps(claim.Path)
+		if err != nil {
+			tlog("[control] claimed queue file %s is malformed, leaving it in place for inspection: %s\n", claim.Path, err)
+			return appliedAll
+		}
+		applied, ok := state.finalizeControlClaim(&claim, ops)
+		appliedAll = append(appliedAll, applied...)
+		if !ok {
+			return appliedAll
+		}
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			tlog("[control] failed to read pending_overrides.json, leaving it in place: %s\n", err)
+			return appliedAll
 		}
-		return nil
+		// Nothing is left to replay: every claimed batch is committed or
+		// receipted, and there is no fresh queue. A mark from an earlier
+		// failed batch no longer describes this state directory.
+		state.clearQueueStuck()
+		return appliedAll
 	}
 
 	var ops []pendingOp
 	if err := json.Unmarshal(data, &ops); err != nil {
 		tlog("[control] pending_overrides.json is malformed, leaving it in place for inspection: %s\n", err)
-		return nil
+		return appliedAll
 	}
 	if pendingOverridesAfterReadHook != nil {
 		pendingOverridesAfterReadHook()
 	}
-
-	// Taking txMu across the whole apply+persist+delete makes this one logical
-	// transaction with the socket's set/clear path (handleControlRequest also
-	// holds txMu): a concurrent socket `set` cannot interleave between a queued
-	// op's in-memory apply and its persist, so memory and disk stay in agreement
-	// and last-writer-wins is preserved across both writer paths.
-	state.txMu.Lock()
-	defer state.txMu.Unlock()
-
-	appliedOps, appliedDesc, rejected := applyPendingOverrideOps(state, ops)
-	applied := len(appliedOps)
-	if applied > 0 {
-		if err := state.persist(); err != nil {
-			tlog("[control] applied %d pending override(s) in memory but failed to persist; leaving pending_overrides.json in place to retry next start: %s\n", applied, err)
-			return appliedOps
-		}
-		tlog("⚙️ [control] applied %d queued override(s) from pending_overrides.json: %s\n",
-			applied, strings.Join(appliedDesc, ", "))
+	claim, err := claimControlQueue(path, state.claimReceipts())
+	if err != nil {
+		tlog("[control] failed to claim pending_overrides.json, leaving it in place to retry next start: %s\n", err)
+		return appliedAll
 	}
-
-	// Keep every refused op. The operator saw a success from `urnet-tools set`
-	// and would otherwise have no trace of a value the provider threw away.
-	if err := recordRejectedPendingOverrides(path, rejected); err != nil {
-		// The queue is the only remaining copy of those refusals, so it must
-		// not be deleted. Rewrite it to hold just the refused ops: the ones
-		// this merge already committed must not be replayed by the retry.
-		if rerr := rewritePendingOverrides(path, rejected); rerr != nil {
-			tlog("[control] could not keep the refused overrides in pending_overrides.json either, leaving the queue untouched: %s\n", rerr)
-			// The queue still holds ops this merge applied, so a newer socket
-			// write would be replayed over by them on the next start. Record
-			// it: every later mutation retries this rewrite and is refused
-			// until it works.
-			state.markQueueStuck(path, rejected, ops)
-		}
-		return appliedOps
+	tlog("[control] claimed %s as %s\n", filepath.Base(path), filepath.Base(claim.Path))
+	if err := runControlClaimStageHook(controlClaimAfterClaim, claim); err != nil {
+		tlog("[control] left the claimed queue file %s in place: %s\n", claim.Path, err)
+		return appliedAll
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		tlog("[control] applied pending overrides but failed to remove pending_overrides.json: %s\n", err)
-	} else {
-		// Nothing is left to replay, so a mark from an earlier failed merge
-		// no longer describes this queue.
+	applied, ok := state.finalizeControlClaim(claim, ops)
+	if ok {
+		// Nothing is left to replay from this queue.
 		state.clearQueueStuck()
 	}
-	return appliedOps
+	return append(appliedAll, applied...)
+}
+
+// finalizeControlClaim commits one claimed batch: it applies the ops under
+// txMu, archives the refusals, records the batch's receipt and persists values
+// and receipt together, then removes the claimed file. It reports the live
+// effects for the caller to run after txMu is released, never inside it.
+//
+// ok=false means the batch is not committed: its values are rolled back in
+// memory, its claimed file stays on disk and the caller must not claim a newer
+// batch. The batch's ops are recalled so a later mutation in this process
+// retries them before it acknowledges anything (markClaimStuck).
+func (s *controlState) finalizeControlClaim(claim *controlClaimFile, ops []pendingOp) ([]mergedPendingOverride, bool) {
+	s.txMu.Lock()
+	defer s.txMu.Unlock()
+	before := s.snapshotValues()
+	// Name each key that lands, not just the count: an operator who ran
+	// `urnet-tools set` while the provider was stopped needs to see THEIR
+	// setting registered on the next start.
+	appliedOps, appliedDesc, rejected := applyPendingOverrideOps(s, ops, claim.ID)
+	if err := runControlClaimStageHook(controlClaimAfterApply, claim); err != nil {
+		tlog("[control] stopped after applying the claimed queue file %s; nothing was persisted: %s\n", claim.Path, err)
+		s.markClaimStuck(claim, ops, rejected)
+		return nil, false
+	}
+	// A refused op exists nowhere else once the claimed file is removed, so
+	// the archive has to land before the receipt does.
+	if len(rejected) > 0 {
+		if err := recordRejectedPendingOverrides(claim.Path, rejected); err != nil {
+			tlog("[control] could not archive the refused overrides in %s, leaving the claimed queue file in place to retry next start: %s\n", claim.Path, err)
+			s.markClaimStuck(claim, ops, rejected)
+			return appliedOps, false
+		}
+	}
+	if err := runControlClaimStageHook(controlClaimAfterArchive, claim); err != nil {
+		tlog("[control] stopped after archiving the refusals of %s; the batch is not committed and its values are left in memory: %s\n", claim.Path, err)
+		s.markClaimStuck(claim, ops, rejected)
+		return nil, false
+	}
+	s.recordClaimReceipt(claim.Seq, claim.ID)
+	if err := s.persist(); err != nil {
+		// Never leave values in memory that a later persist could write
+		// without the receipt that proves this batch landed.
+		s.dropClaimReceipt(claim.Seq, claim.ID)
+		s.restoreValues(before)
+		tlog("[control] applied %d queued override(s) in memory but failed to persist, rolled the values back and left the claimed queue file %s in place to retry next start: %s\n", len(appliedOps), claim.Path, err)
+		s.markClaimStuck(claim, ops, rejected)
+		return nil, false
+	}
+	if err := runControlClaimStageHook(controlClaimAfterPersist, claim); err != nil {
+		tlog("[control] stopped after persisting the claimed queue file %s; the receipt is durable and the next merge removes the file without replaying it: %s\n", claim.Path, err)
+		return nil, false
+	}
+	if len(appliedOps) > 0 {
+		tlog("⚙️ [control] applied %d queued override(s) from %s: %s\n",
+			len(appliedOps), filepath.Base(claim.Path), strings.Join(appliedDesc, ", "))
+	}
+	// The receipt is durable now, so the file is only cleanup: a failed
+	// delete leaves a receipted file the next merge removes without replaying
+	// it.
+	if err := removeControlClaim(claim.Path); err != nil {
+		tlog("[control] applied queued overrides but could not remove the claimed queue file %s; its receipt stops a replay and the next merge removes it: %s\n", claim.Path, err)
+	}
+	return appliedOps, true
 }
 
 // applyPendingOverrideOps applies a batch in order while the caller holds txMu.
 // It reports the ops that landed, the same ops described for the log line, and
-// the ops it refused, which still have to be archived by the caller.
-func applyPendingOverrideOps(state *controlState, ops []pendingOp) ([]mergedPendingOverride, []string, []rejectedPendingOverride) {
+// the ops it refused, which still have to be archived by the caller. claimID is
+// the claimed file this batch came from: it is stamped on every refusal with
+// the op's index, so the archive can tell a retry of the same batch from a new
+// one.
+func applyPendingOverrideOps(state *controlState, ops []pendingOp, claimID string) ([]mergedPendingOverride, []string, []rejectedPendingOverride) {
 	var appliedOps []mergedPendingOverride
 	// Name each key that lands, not just the count: an operator who ran
 	// `urnet-tools set` while the provider was stopped needs to see THEIR
@@ -161,7 +273,7 @@ func applyPendingOverrideOps(state *controlState, ops []pendingOp) ([]mergedPend
 	// does not tell them which three.
 	var appliedDesc []string
 	var rejected []rejectedPendingOverride
-	for _, op := range ops {
+	for i, op := range ops {
 		// The old value decides whether the op flips the extender carriers,
 		// exactly as the socket's set/clear computes it, so read it before
 		// the op lands.
@@ -185,11 +297,13 @@ func applyPendingOverrideOps(state *controlState, ops []pendingOp) ([]mergedPend
 		if applyErr != nil {
 			tlog("[control] rejected queued override (key=%q op=%q): %s. Kept in %s\n", op.Key, op.Op, applyErr, pendingOverridesRejectedFile)
 			rejected = append(rejected, rejectedPendingOverride{
-				Op:     op.Op,
-				Key:    op.Key,
-				Value:  op.Value,
-				Reason: applyErr.Error(),
-				At:     time.Now().UTC().Format(time.RFC3339),
+				Op:      op.Op,
+				Key:     op.Key,
+				Value:   op.Value,
+				Reason:  applyErr.Error(),
+				At:      time.Now().UTC().Format(time.RFC3339),
+				ClaimID: claimID,
+				Index:   i,
 			})
 			continue
 		}
@@ -415,13 +529,16 @@ func truncatePendingReasonBytes(s string, max int) string {
 }
 
 // rejectedPendingOverride is one queued op the merge refused, with the reason
-// and the time it was seen.
+// and the time it was seen. ClaimID and Index identify the op inside the claimed
+// file it came from, so a retried batch can be archived idempotently.
 type rejectedPendingOverride struct {
-	Op     string `json:"op"`
-	Key    string `json:"key"`
-	Value  string `json:"value,omitempty"`
-	Reason string `json:"reason"`
-	At     string `json:"at"`
+	Op      string `json:"op"`
+	Key     string `json:"key"`
+	Value   string `json:"value,omitempty"`
+	Reason  string `json:"reason"`
+	At      string `json:"at"`
+	ClaimID string `json:"claim_id,omitempty"`
+	Index   int    `json:"index,omitempty"`
 }
 
 // recordRejectedPendingOverrides appends the ops this merge refused to
