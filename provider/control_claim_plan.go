@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -27,7 +28,9 @@ type controlClaimFile struct {
 }
 
 // claimControlQueue is called with the queue lock held. It only claims after
-// every older file has been finalized; callers must drain those files first.
+// every older file has been finalized or proven unusable; callers must drain
+// those files first. A claimed file that is provably malformed does not block a
+// new claim: it can never be applied, so it holds nothing that could reorder.
 // Rename preserves the original queue's owner and mode.
 func claimControlQueue(queuePath string, applied *controlAppliedClaims) (*controlClaimFile, error) {
 	dir := filepath.Dir(queuePath)
@@ -35,8 +38,18 @@ func claimControlQueue(queuePath string, applied *controlAppliedClaims) (*contro
 	if err != nil {
 		return nil, err
 	}
-	if len(claims) != 0 {
-		return nil, fmt.Errorf("older claimed queue files remain in %s", dir)
+	if len(claims) >= maxLiveControlClaims {
+		return nil, fmt.Errorf("%d claimed queue files are already live in %s, at the bound of %d",
+			len(claims), dir, maxLiveControlClaims)
+	}
+	for _, older := range claims {
+		blocks, err := controlClaimBlocksFreshClaim(older, applied)
+		if err != nil {
+			return nil, err
+		}
+		if blocks {
+			return nil, fmt.Errorf("older claimed queue files remain in %s", dir)
+		}
 	}
 	var seq uint64
 	if applied != nil {
@@ -136,11 +149,18 @@ func readControlClaimOps(path string) ([]pendingOp, error) {
 }
 
 // removeControlClaim deletes a claimed file once its batch is committed or
-// proven receipted. A missing file is success: the delete may already have
-// happened before a crash.
-func removeControlClaim(path string) error {
+// proven receipted, then syncs the directory so the delete is durable. A missing
+// file is success: the delete may already have happened before a crash. The
+// directory sync is not fatal - the file is gone either way, and the next start
+// only has to find no file.
+func removeControlClaim(dir, path string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
+	}
+	// Best effort: the delete has happened, and the next start only has to
+	// find no file. A failed sync is worth a line, not a refusal.
+	if err := syncControlClaimDir(dir); err != nil {
+		tlog("[control] removed the claimed queue file %s but could not sync %s: %s\n", path, dir, err)
 	}
 	return nil
 }
@@ -248,13 +268,65 @@ func (s *controlState) dropClaimReceipt(seq uint64, id string) {
 
 // dropClaimedFile removes a committed or receipted claimed file and forgets its
 // receipt: once the file is gone nothing can be replayed from it, and the
-// high-water mark keeps the sequence monotonic without it.
+// high-water mark keeps the sequence monotonic without it. A receipt is only
+// ever dropped for a file that is gone, so a file that survives keeps the
+// receipt that proves it landed.
 func (s *controlState) dropClaimedFile(claim controlClaimFile) error {
-	if err := removeControlClaim(claim.Path); err != nil {
+	if err := removeControlClaim(filepath.Dir(claim.Path), claim.Path); err != nil {
 		return err
 	}
 	s.dropClaimReceipt(claim.Seq, claim.ID)
 	return nil
+}
+
+// pruneClaimReceipts forgets the receipts whose claimed file no longer exists.
+// The high-water mark keeps the sequence monotonic, and a receipt is only ever
+// dropped for a file that is gone, so nothing that has to be recognized can be
+// forgotten. It does not persist: the next persist writes the pruned list.
+func (s *controlState) pruneClaimReceipts(dir string) (dropped int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.appliedClaims == nil {
+		return 0
+	}
+	kept := s.appliedClaims.Receipts[:0]
+	for _, receipt := range s.appliedClaims.Receipts {
+		if _, err := os.Stat(controlClaimPath(dir, receipt.Seq, receipt.ID)); err == nil {
+			kept = append(kept, receipt)
+			continue
+		}
+		dropped++
+	}
+	s.appliedClaims.Receipts = kept
+	return dropped
+}
+
+// controlClaimBlocksFreshClaim reports whether an older claimed file stops a
+// new batch from being claimed. A file that parses and is not receipted could
+// still apply, so it blocks. A file that is provably malformed holds no value
+// and does not block. A file that cannot be read at all is not provable either
+// way, so it blocks and the caller gets the read error.
+func controlClaimBlocksFreshClaim(claim controlClaimFile, applied *controlAppliedClaims) (bool, error) {
+	if _, err := readControlClaimOps(claim.Path); err != nil {
+		if isMalformedControlClaimErr(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	landed, err := claimApplied(claim, applied)
+	if err != nil {
+		return true, nil
+	}
+	return !landed, nil
+}
+
+// isMalformedControlClaimErr reports whether an unreadable claimed file is
+// provably malformed (a JSON syntax or type error) rather than unprovable (an
+// I/O error, where the contents cannot be judged at all).
+func isMalformedControlClaimErr(err error) bool {
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
 }
 
 // claimApplied requires the matching ID even below the high-water mark. A
