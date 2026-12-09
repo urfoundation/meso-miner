@@ -373,7 +373,7 @@ func (s *controlState) beginQueueDrain(keys map[string]bool) (*controlMutationDr
 // readControlQueueFile returns the fresh queue file's bytes, the restore point
 // a mutation whose own persist fails needs.
 func readControlQueueFile(path string) ([]byte, bool) {
-	data, err := os.ReadFile(path)
+	data, err := readRegularControlFile(path)
 	if err != nil {
 		return nil, false
 	}
@@ -413,7 +413,7 @@ func supersedeFreshQueueOps(path string, keys map[string]bool) (bool, error) {
 	if len(keys) == 0 {
 		return false, nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readRegularControlFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
@@ -866,7 +866,7 @@ type rejectedPendingOverride struct {
 // check before appending; the drain probes it once so a permanently broken
 // archive costs one attempt and one line per drain, not one per kept file.
 func checkRejectedOverridesArchive(dir string) error {
-	data, err := os.ReadFile(filepath.Join(dir, pendingOverridesRejectedFile))
+	data, err := readRegularControlFile(filepath.Join(dir, pendingOverridesRejectedFile))
 	switch {
 	case err == nil && len(data) > 0:
 		var existing []rejectedPendingOverride
@@ -898,7 +898,7 @@ func recordRejectedPendingOverrides(queuePath string, rejected []rejectedPending
 	}
 	path := filepath.Join(filepath.Dir(queuePath), pendingOverridesRejectedFile)
 	var existing []rejectedPendingOverride
-	data, err := os.ReadFile(path)
+	data, err := readRegularControlFile(path)
 	switch {
 	case err == nil && len(data) > 0:
 		if uerr := json.Unmarshal(data, &existing); uerr != nil {
