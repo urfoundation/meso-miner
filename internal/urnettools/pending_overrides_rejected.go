@@ -3,10 +3,7 @@ package urnettools
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // rejectedPendingOverridesFile is where the provider keeps the queued
@@ -16,29 +13,6 @@ const rejectedPendingOverridesFile = "pending_overrides.rejected.json"
 
 const maxRejectedFileBytes = 4 << 20
 const maxProviderStateReadBytes = 32 << 20
-
-func readFileCapped(path string, max int64) ([]byte, error) {
-	// O_NONBLOCK so a FIFO cannot hold the open, then refuse anything that is
-	// not a regular file before the first read.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if info, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, max+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > max {
-		return nil, fmt.Errorf("%s is larger than %d bytes", path, max)
-	}
-	return data, nil
-}
 
 // rejectedPendingOverrideEntry mirrors the provider's own record.
 type rejectedPendingOverrideEntry struct {
