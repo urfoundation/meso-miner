@@ -145,16 +145,21 @@ func removeControlClaim(path string) error {
 	return nil
 }
 
-// controlValuesSnapshot is the value map and metadata as they were before a
-// claimed batch was applied, kept for the rollback a failed persist needs: a
-// later persist must never write this batch's values without its receipt.
+// controlValuesSnapshot is the value map and the claim receipts as they were
+// before a claimed batch was applied, kept for the rollback a failed persist
+// needs: a later persist must never write this batch's values without its
+// receipt, and the receipt high-water mark must not advance for a batch that
+// did not commit either (a later start would then refuse to apply the
+// surviving file).
 type controlValuesSnapshot struct {
 	values map[string]string
 	meta   map[string]configMeta
+	claims *controlAppliedClaims
 }
 
-// snapshotValues copies values and meta under the read lock. The caller holds
-// txMu, so no other transaction can change them while the snapshot is in use.
+// snapshotValues copies values, meta and receipts under the read lock. The
+// caller holds txMu, so no other transaction can change them while the snapshot
+// is in use.
 func (s *controlState) snapshotValues() controlValuesSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -168,17 +173,25 @@ func (s *controlState) snapshotValues() controlValuesSnapshot {
 	for k, m := range s.meta {
 		snap.meta[k] = m
 	}
+	if s.appliedClaims != nil {
+		snap.claims = &controlAppliedClaims{
+			HighWater: s.appliedClaims.HighWater,
+			Receipts:  append([]controlClaimReceipt(nil), s.appliedClaims.Receipts...),
+		}
+	}
 	return snap
 }
 
-// restoreValues puts the value map and meta back the way snapshotValues found
-// them. The batch's values and provenance are undone together; the passthrough
-// sections are untouched because a batch never writes them.
+// restoreValues puts the value map, meta and receipts back the way
+// snapshotValues found them. The batch's values, provenance and receipt are
+// undone together; the passthrough sections are untouched because a batch never
+// writes them.
 func (s *controlState) restoreValues(snap controlValuesSnapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.values = snap.values
 	s.meta = snap.meta
+	s.appliedClaims = snap.claims
 }
 
 // claimReceipts returns a copy of the receipts for the claim sequence
