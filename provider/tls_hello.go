@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"strings"
 
@@ -88,27 +87,22 @@ func replayPendingTlsHello(state *controlState) {
 	if state == nil {
 		return
 	}
-	path, err := pendingOverridesPath()
+	dir, err := controlStateDir()
 	if err != nil {
 		return
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	plan := planControlOverlay(dir, state.claimReceipts())
+	snap := state.snapshotValues()
+	overlay := controlOverlayValues(snap.values, plan, snap.superseded, snap.supersededKeys)
+	if value, ok := overlay["tls_hello"]; ok {
+		if stored, had := snap.values["tls_hello"]; !had || stored != value {
+			_ = state.setWithValue("tls_hello", value, SourcePending)
+		}
 		return
 	}
-	var ops []pendingOp
-	if json.Unmarshal(data, &ops) != nil {
-		return
-	}
-	for _, op := range ops {
-		if op.Key != "tls_hello" {
-			continue
-		}
-		switch op.Op {
-		case "set":
-			state.setWithValue(op.Key, op.Value, SourcePending)
-		case "clear":
-			state.clear(op.Key)
-		}
+	if _, had := snap.values["tls_hello"]; had {
+		// A queued clear is the last word: hand the decision back to the
+		// environment, as the merge would.
+		_ = state.clear("tls_hello")
 	}
 }
