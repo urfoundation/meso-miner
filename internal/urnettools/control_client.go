@@ -709,7 +709,9 @@ func queryControlOverride(p Provider, canonicalKey string) (value string, source
 	// start will use even while no provider runs to answer for it. Read only,
 	// and no lock: the provider is the file's only writer and replaces it with
 	// a rename, so a reader sees the old or the new file, never a torn one.
-	if v, ok := readStoredControlValue(p.StateDir, canonicalKey); ok {
+	if v, ok, serr := readStoredControlValue(p.StateDir, canonicalKey); serr != nil {
+		return "", "", false, serr
+	} else if ok {
 		return v, "stored", true, nil
 	}
 

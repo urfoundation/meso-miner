@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const controlClaimPrefix = "pending_overrides.claimed."
 const maxLiveControlClaims = 8
+const maxStrayClaimReservation = uint64(1) << 62
 
 // controlClaimFile is one claimed batch: the queue renamed to a name that
 // carries its durable sequence and a random id. The claimed file is the record
@@ -51,9 +55,13 @@ func claimControlQueue(queuePath string, applied *controlAppliedClaims, supersed
 	live := 0
 	for _, claim := range claims {
 		landed, err := claimApplied(claim, applied)
-		if err != nil || !landed {
-			live++
+		if err == nil && landed {
+			continue
 		}
+		if _, rerr := readControlClaimOps(claim.Path); rerr != nil && isMalformedControlClaimErr(rerr) {
+			continue
+		}
+		live++
 	}
 	if live >= maxLiveControlClaims {
 		return nil, fmt.Errorf("%d unapplied claimed queue files are already live in %s, at the bound of %d",
@@ -160,10 +168,10 @@ func scanControlClaimDir(dir string) (controlClaimDirScan, error) {
 		}
 		rest := strings.TrimPrefix(name, controlClaimPrefix)
 		parts := strings.Split(rest, ".")
-		if seq, ok := leadingClaimSeq(parts[0]); ok && seq > scan.Highest {
+		claim, ok := parseControlClaimName(dir, name, parts)
+		if seq, hasSeq := leadingClaimSeq(parts[0]); hasSeq && seq > scan.Highest && (ok || seq < maxStrayClaimReservation) {
 			scan.Highest = seq
 		}
-		claim, ok := parseControlClaimName(dir, name, parts)
 		if !ok {
 			scan.Invalid = append(scan.Invalid, name)
 			continue
@@ -238,7 +246,7 @@ func controlClaimPath(dir string, seq uint64, id string) string {
 // is an error: the caller leaves it in place rather than deleting a batch it
 // could not read.
 func readControlClaimOps(path string) ([]pendingOp, error) {
-	data, err := os.ReadFile(path)
+	data, err := readRegularControlFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -488,7 +496,7 @@ func (s *controlState) pruneSupersededOps(dir string) {
 	defer s.mu.Unlock()
 	kept := s.superseded[:0]
 	for _, op := range s.superseded {
-		if _, err := os.Stat(controlClaimPath(dir, op.Seq, op.ID)); err == nil {
+		if !controlClaimGone(controlClaimPath(dir, op.Seq, op.ID)) {
 			kept = append(kept, op)
 		}
 	}
@@ -616,7 +624,7 @@ func (s *controlState) pruneClaimReceipts(dir string) (dropped int) {
 	}
 	kept := s.appliedClaims.Receipts[:0]
 	for _, receipt := range s.appliedClaims.Receipts {
-		if _, err := os.Stat(controlClaimPath(dir, receipt.Seq, receipt.ID)); err == nil {
+		if !controlClaimGone(controlClaimPath(dir, receipt.Seq, receipt.ID)) {
 			kept = append(kept, receipt)
 			continue
 		}
@@ -633,7 +641,8 @@ type controlPlannedBatch struct {
 	Ops   []pendingOp
 	// Landed is set when the receipts prove a claimed batch already committed.
 	// The merge only removes such a file; the seed ignores its ops.
-	Landed bool
+	Landed  bool
+	ReadErr error
 }
 
 // controlSkippedClaim is a claimed file the planner passed over because it is
@@ -704,6 +713,11 @@ func planControlOverlay(dir string, applied *controlAppliedClaims) controlOverla
 				plan.Skipped = append(plan.Skipped, controlSkippedClaim{Path: claim.Path, Err: err})
 				continue
 			}
+			if landed, aerr := claimApplied(claim, applied); aerr == nil && landed {
+				claim := claim
+				plan.Batches = append(plan.Batches, controlPlannedBatch{Claim: &claim, Landed: true, ReadErr: err})
+				continue
+			}
 			plan.StopErr = err
 			plan.StopPath = claim.Path
 			return plan
@@ -718,7 +732,7 @@ func planControlOverlay(dir string, applied *controlAppliedClaims) controlOverla
 		plan.Batches = append(plan.Batches, controlPlannedBatch{Claim: &claim, Ops: ops, Landed: landed})
 	}
 	queuePath := filepath.Join(dir, controlQueueFile)
-	data, err := os.ReadFile(queuePath)
+	data, err := readRegularControlFile(queuePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return plan
@@ -751,6 +765,9 @@ func controlOverlayValues(values map[string]string, plan controlOverlayPlan, sup
 			continue
 		}
 		for i, op := range batch.Ops {
+			if validateQueuedControlOp(op) != nil {
+				continue
+			}
 			if batch.Claim != nil && (controlSupersededSeen(superseded, *batch.Claim, i) ||
 				controlKeySupersededSeen(supersededKeys, *batch.Claim, op.Key)) {
 				continue
@@ -796,6 +813,9 @@ func controlClaimBlocksFreshClaim(claim controlClaimFile, applied *controlApplie
 		if isMalformedControlClaimErr(err) {
 			return false, nil
 		}
+		if landed, aerr := claimApplied(claim, applied); aerr == nil && landed {
+			return false, nil
+		}
 		return false, err
 	}
 	landed, err := claimApplied(claim, applied)
@@ -803,4 +823,25 @@ func controlClaimBlocksFreshClaim(claim controlClaimFile, applied *controlApplie
 		return true, nil
 	}
 	return !landed, nil
+}
+
+func readRegularControlFile(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return io.ReadAll(f)
+}
+
+func controlClaimGone(path string) bool {
+	_, err := os.Stat(path)
+	return err != nil && errors.Is(err, fs.ErrNotExist)
 }
