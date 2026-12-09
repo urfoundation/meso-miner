@@ -220,6 +220,17 @@ func (s *controlState) drainControlQueue(path string) controlDrain {
 			continue
 		}
 		if batch.Landed {
+			// A landed file kept because its refusals were not archived is
+			// removed only once they are. Its receipt proves the values landed,
+			// so no op is applied again here.
+			if refusals := pendingClaimRefusals(batch.Claim, batch.Ops); len(refusals) > 0 {
+				if err := recordRejectedPendingOverrides(batch.Claim.Path, refusals); err != nil {
+					s.noticeQueueProblemOnce(batch.Claim.Path+"#refusals",
+						"[control] keeping the claimed queue file %s: its refusals are not archived yet: %s\n",
+						batch.Claim.Path, err)
+					continue
+				}
+			}
 			if err := s.dropClaimedFile(*batch.Claim); err != nil {
 				tlog("[control] could not remove the claimed queue file %s whose receipt is already persisted: %s\n", batch.Claim.Path, err)
 				continue
@@ -382,10 +393,19 @@ func (s *controlState) finalizeControlClaim(claim *controlClaimFile, ops []pendi
 	}
 	// A refused op exists nowhere else once the claimed file is removed, so
 	// the archive has to land before the receipt does.
+	archiveFailed := false
 	if len(rejected) > 0 {
 		if err := recordRejectedPendingOverrides(claim.Path, rejected); err != nil {
-			tlog("[control] could not archive the refused overrides in %s, leaving the claimed queue file in place to retry next start: %s\n", claim.Path, err)
-			return appliedOps, false
+			// The archive is the operator's record of a refusal, never a reason
+			// to hold back a value a command queued. A permanently unwritable
+			// or malformed archive (a directory at its path, an unparseable
+			// file) used to leave the batch in memory and block the queue for
+			// good, so every later CLI value was dropped. Commit the batch with
+			// its receipt and keep the claimed file: a later drain retries the
+			// archive and removes it once the refusal lands.
+			archiveFailed = true
+			tlog("[control] could not archive the refused overrides from %s (%s); committing the batch and keeping the claimed file until the refusals are archived\n",
+				filepath.Base(claim.Path), err)
 		}
 	}
 	if err := runControlClaimStageHook(controlClaimAfterArchive, claim); err != nil {
@@ -407,6 +427,12 @@ func (s *controlState) finalizeControlClaim(claim *controlClaimFile, ops []pendi
 	if len(appliedOps) > 0 {
 		tlog("⚙️ [control] applied %d queued override(s) from %s: %s\n",
 			len(appliedOps), filepath.Base(claim.Path), strings.Join(appliedDesc, ", "))
+	}
+	if archiveFailed {
+		// The receipt is durable, so nothing can replay; the file stays as the
+		// record of the refusals a later drain archives and then removes.
+		tlog("[control] applied queued overrides but kept the claimed queue file %s: its refusals are not archived yet, and its receipt stops a replay\n", claim.Path)
+		return appliedOps, true
 	}
 	// The receipt is durable now, so the file is only cleanup: a failed
 	// delete leaves a receipted file the next merge removes without replaying
@@ -444,21 +470,13 @@ func applyPendingOverrideOps(state *controlState, ops []pendingOp, claim *contro
 		// An invalid op is refused and archived even when its key was written
 		// later: the operator's record of the value they queued must survive
 		// the supersession, and an invalid op could never apply anyway.
-		var applyErr error
-		switch op.Op {
-		case "set":
-			if len(op.Value) > maxControlSetValue {
-				applyErr = fmt.Errorf("value too large (max %d bytes)", maxControlSetValue)
-			} else {
-				applyErr = validateControlValue(op.Key, op.Value)
-			}
-		case "clear":
-			if !controlKeys[op.Key] {
-				applyErr = fmt.Errorf("unknown control key %q", op.Key)
-			}
-		default:
-			applyErr = fmt.Errorf("unknown op %q", op.Op)
-		}
+		//
+		// The socket path validates before it persists; the queue has to hold
+		// to the same grammar. The client's check is looser for h3 ("auto",
+		// empty) and absent for keys like node_name, and a value that only the
+		// queue accepted would be reported by get as set while its reader
+		// quietly fell back to the default.
+		applyErr := validateQueuedControlOp(op)
 		if applyErr == nil && claim != nil && state.opSuperseded(*claim, i) {
 			// A socket mutation that persisted after this batch was read wrote
 			// this key. Applying the queued value now would replay it over the
@@ -510,6 +528,60 @@ func applyPendingOverrideOps(state *controlState, ops []pendingOp, claim *contro
 		}
 	}
 	return appliedOps, appliedDesc, rejected
+}
+
+// validateQueuedControlOp is the queue's validation, the same grammar the
+// socket enforces before it persists. Shared with the refusal builder so a
+// claimed file kept for an unarchived refusal can recompute that refusal on a
+// later drain without re-applying the batch.
+func validateQueuedControlOp(op pendingOp) error {
+	switch op.Op {
+	case "set":
+		// The socket's set path reaches this same check through
+		// setWithValue; the queue must refuse the key here too, or a kept
+		// claim's refusal cannot be recomputed and its archive record is lost.
+		if !controlKeys[op.Key] {
+			return fmt.Errorf("unknown control key %q", op.Key)
+		}
+		if len(op.Value) > maxControlSetValue {
+			return fmt.Errorf("value too large (max %d bytes)", maxControlSetValue)
+		}
+		return validateControlValue(op.Key, op.Value)
+	case "clear":
+		if !controlKeys[op.Key] {
+			return fmt.Errorf("unknown control key %q", op.Key)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown op %q", op.Op)
+	}
+}
+
+// pendingClaimRefusals builds the archive entries for one claimed batch's
+// invalid ops. It is what a claimed file kept because its archive write failed
+// retries on later drains: the refusal is recomputed from the file and archived
+// idempotently by (claim id, index), so nothing is applied or duplicated.
+func pendingClaimRefusals(claim *controlClaimFile, ops []pendingOp) []rejectedPendingOverride {
+	if claim == nil {
+		return nil
+	}
+	var rejected []rejectedPendingOverride
+	for i, op := range ops {
+		err := validateQueuedControlOp(op)
+		if err == nil {
+			continue
+		}
+		rejected = append(rejected, rejectedPendingOverride{
+			Op:      op.Op,
+			Key:     op.Key,
+			Value:   op.Value,
+			Reason:  err.Error(),
+			At:      time.Now().UTC().Format(time.RFC3339),
+			ClaimID: claim.ID,
+			Index:   i,
+		})
+	}
+	return rejected
 }
 
 // writePendingOverridesFile replaces the queue file with ops. The caller holds the

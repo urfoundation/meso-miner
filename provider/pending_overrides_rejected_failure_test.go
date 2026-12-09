@@ -20,11 +20,11 @@ func readPendingQueue(t *testing.T, path string) []pendingOp {
 	return ops
 }
 
-// A rejected op is only safe to lose once the archive holds it. When the
-// archive cannot be written the batch must not be committed at all: its
-// claimed file stays on disk holding the whole batch, and the retry archives
-// the refusal before the receipt lands. Nothing of the batch may be durable,
-// or a later persist would write its value without the receipt.
+// A refused op must not vanish with the batch, but its archive is a record, not
+// a gate: when the archive cannot be written the batch still commits with its
+// receipt, so a permanently unwritable archive cannot block every later CLI
+// value. The refused op is logged with its reason; the archive stays absent
+// because its write failed.
 func TestMergePendingOverrides_KeepsRejectedOpsWhenArchiveWriteFails(t *testing.T) {
 	home := withTempHome(t)
 	writePendingOverrides(t, home,
@@ -43,30 +43,31 @@ func TestMergePendingOverrides_KeepsRejectedOpsWhenArchiveWriteFails(t *testing.
 	if v, found := state.get("proxy_url_max"); !found || v != "7" {
 		t.Fatalf("valid op not applied: %q %v", v, found)
 	}
-	claimPath := onlyClaimPath(t, dir)
-	ops := readPendingQueue(t, claimPath)
-	if len(ops) != 2 {
-		t.Fatalf("claimed batch after the failed archive = %+v, want both ops kept", ops)
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 1 {
+		t.Fatalf("claims after the commit = %+v (err %v), want the one kept for its refusal", claims, err)
 	}
 	reloaded, err := loadControlState()
 	if err != nil {
 		t.Fatalf("loadControlState: %v", err)
 	}
-	if v, found := reloaded.get("proxy_url_max"); found {
-		t.Fatalf("an uncommitted batch was persisted as %q", v)
+	if v, found := reloaded.get("proxy_url_max"); !found || v != "7" {
+		t.Fatalf("the committed batch was not persisted: %q %v", v, found)
 	}
-	if reloaded.appliedClaims != nil && len(reloaded.appliedClaims.Receipts) != 0 {
-		t.Fatalf("receipts persisted without the archive: %+v", reloaded.appliedClaims.Receipts)
+	if reloaded.appliedClaims == nil || len(reloaded.appliedClaims.Receipts) != 1 {
+		t.Fatalf("receipts after the commit = %+v, want one", reloaded.appliedClaims)
+	}
+	if _, err := os.Stat(filepath.Join(dir, pendingOverridesRejectedFile)); !os.IsNotExist(err) {
+		t.Fatalf("the archive was written despite the planted failure: %v", err)
 	}
 
-	// Clear the obstruction: the retry records the refusal and consumes the
-	// claimed batch, and the already-applied op is not applied a second time.
+	// Clear the obstruction: the next drain archives the refusal, removes the
+	// claimed file, and does not replay its value (the receipt proved it landed).
 	if err := os.Remove(filepath.Join(dir, pendingOverridesRejectedFile+".tmp")); err != nil {
 		t.Fatalf("remove temp directory: %v", err)
 	}
 	mergePendingOverrides(state)
-	if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
-		t.Fatalf("claimed file still present after the retry: %v", err)
+	if v, found := state.get("proxy_url_max"); !found || v != "7" {
+		t.Fatalf("retry changed the value to %q (%v)", v, found)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, pendingOverridesRejectedFile))
 	if err != nil {
@@ -79,11 +80,15 @@ func TestMergePendingOverrides_KeepsRejectedOpsWhenArchiveWriteFails(t *testing.
 	if len(recorded) != 1 || recorded[0].Key != "not-a-real-key" {
 		t.Fatalf("rejected archive = %+v, want the single refusal", recorded)
 	}
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 0 {
+		t.Fatalf("claims after the archive = %+v (err %v), want none", claims, err)
+	}
 }
 
-// An archive that cannot be read is not empty history. Treating the read error
-// as "no earlier entries" overwrote the operator's earlier rejections with the
-// new batch. The batch is not committed and keeps its claimed file.
+// An archive that cannot be read is not empty history, and it is not a gate
+// either: the batch commits with its receipt and the archive is left untouched.
+// Treating the read error as "no earlier entries" used to overwrite the
+// operator's rejections, and refusing to commit used to wedge the queue.
 func TestMergePendingOverrides_KeepsArchiveAndQueueWhenArchiveUnreadable(t *testing.T) {
 	home := withTempHome(t)
 	writePendingOverrides(t, home,
@@ -100,23 +105,31 @@ func TestMergePendingOverrides_KeepsArchiveAndQueueWhenArchiveUnreadable(t *test
 	if v, found := state.get("proxy_url_max"); !found || v != "9" {
 		t.Fatalf("valid op not applied: %q %v", v, found)
 	}
-	claimPath := onlyClaimPath(t, dir)
-	ops := readPendingQueue(t, claimPath)
-	if len(ops) != 2 {
-		t.Fatalf("claimed batch after an unreadable archive = %+v, want both ops kept", ops)
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 1 {
+		t.Fatalf("claims after the commit = %+v (err %v), want the one kept for its refusal", claims, err)
 	}
 	if info, err := os.Stat(archive); err != nil || !info.IsDir() {
-		t.Fatalf("the existing archive was replaced: %v", err)
+		t.Fatalf("the existing archive was replaced: stat %v, isDir %v", err, err == nil && info.IsDir())
+	}
+	reloaded, err := loadControlState()
+	if err != nil {
+		t.Fatalf("loadControlState: %v", err)
+	}
+	if v, found := reloaded.get("proxy_url_max"); !found || v != "9" {
+		t.Fatalf("the committed batch was not persisted: %q %v", v, found)
+	}
+	if reloaded.appliedClaims == nil || len(reloaded.appliedClaims.Receipts) != 1 {
+		t.Fatalf("receipts after the commit = %+v, want one", reloaded.appliedClaims)
 	}
 
-	// Once the archive is readable again the refusal is recorded and the
-	// claimed batch committed.
+	// Once the archive path is usable the refusal lands and the kept file goes;
+	// the value does not replay.
 	if err := os.Remove(archive); err != nil {
 		t.Fatalf("remove archive directory: %v", err)
 	}
 	mergePendingOverrides(state)
-	if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
-		t.Fatalf("claimed file still present after the retry: %v", err)
+	if v, found := state.get("proxy_url_max"); !found || v != "9" {
+		t.Fatalf("the archived batch replayed the value as %q (%v)", v, found)
 	}
 	data, err := os.ReadFile(archive)
 	if err != nil {
@@ -128,5 +141,8 @@ func TestMergePendingOverrides_KeepsArchiveAndQueueWhenArchiveUnreadable(t *test
 	}
 	if len(recorded) != 1 || recorded[0].Key != "not-a-real-key" {
 		t.Fatalf("rejected archive = %+v, want the single refusal", recorded)
+	}
+	if claims, err := listControlClaims(dir); err != nil || len(claims) != 0 {
+		t.Fatalf("claims after the archive = %+v (err %v), want none", claims, err)
 	}
 }
