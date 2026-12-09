@@ -98,6 +98,9 @@ func TestMergePendingOverrides_InvalidEntrySkippedOthersApplied(t *testing.T) {
 // batch that cannot be recorded must not reach memory either, and the queue
 // stays where it is for the next start.
 func TestMergePendingOverrides_UnclaimableQueueIsLeftForRetry(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("directory permissions do not block root")
+	}
 	home := withTempHome(t)
 	path := writePendingOverrides(t, home, `[{"op":"set","key":"node_name","value":"nyc-1"}]`)
 	s := newControlState()
