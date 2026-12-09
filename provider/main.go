@@ -3389,6 +3389,7 @@ func provide(opts docopt.Opts) {
 	// (e.g. `urnet-tools set` on a freshly-installed box) before opening the
 	// socket for new commands. This must run in the normal startup path —
 	// not just the HotSwap candidate path (see merge in hotswap branch).
+	queueMergedAt := time.Now()
 	mergePendingOverrides(globalControlState)
 	applyPersistedRuntimeTuning(globalControlState)
 	initPersistentErrors()
@@ -3411,7 +3412,13 @@ func provide(opts docopt.Opts) {
 	var cleanupControlSocket func()
 	if !isHotSwapCandidate {
 		var err error
-		cleanupControlSocket, err = startControlSocket(ctx, globalControlState)
+		// A command can arrive after the merge above consumed the queue but
+		// before this listener bound: urnet-tools then finds no socket and
+		// queues the op. The helper reads the queue again now that the socket
+		// answers, with socket mutations held back until that read and its
+		// live effects are done, so an older queued op cannot overwrite a
+		// change acknowledged in between.
+		cleanupControlSocket, err = startControlSocketAndMergeQueue(ctx, globalControlState, queueMergedAt)
 		if err != nil {
 			tlog("[control] failed to start control socket, urnet-tools will fall back to file-based overrides: %s\n", err)
 		} else {
@@ -4388,8 +4395,11 @@ func provide(opts docopt.Opts) {
 				// the store's writer.
 				startMetricsCountersAfterTakeover(ctx)
 
-				// Bind control socket now that the parent yielded its listener
-				if cleanup, err := startControlSocket(ctx, globalControlState); err != nil {
+				// Bind control socket now that the parent yielded its listener.
+				// The helper merges the queue again after the bind with socket
+				// mutations held back, so a command queued while the parent
+				// still held the socket cannot be overwritten by an older op.
+				if cleanup, err := startControlSocketAndMergeQueue(ctx, globalControlState, time.Time{}); err != nil {
 					tlog("[control] candidate failed to start control socket on takeover: %s\n", err)
 					// Do not carry the parent's socket closer into the hotswap
 					// commit point: this process never bound that socket.

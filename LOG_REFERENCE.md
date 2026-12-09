@@ -129,6 +129,29 @@ operator most needs the log to explain why their setting did not take:
 | `rejected` | Validation refused the value. Nothing changed. |
 | `failed to persist, rolled back` | The write failed and the in-memory value was reverted, so the log and the daemon agree. |
 | `persisted but live apply failed` | Stored, but the running process could not adopt it. It takes effect on the next restart. |
+
+Queued changes, made while no provider was listening, log at the next start:
+
+```
+⚙️ [control] applied 2 queued override(s) from pending_overrides.json: profile=v8, cleared gogc
+[control] rejected queued override (key="gogc" op="set"): gogc: must be a non-negative percentage. Kept in pending_overrides.rejected.json
+[control] control socket listening 8ms after the queue merge
+⚠️ [control] queued set gomemlimit: live apply failed, takes effect on restart: ...
+⚠️ [control] carrier live apply failed: ...
+```
+
+| Line | Meaning |
+|---|---|
+| `applied <n> queued override(s) from pending_overrides.json: <list>` | The start took these settings from the queue. Each key is named. |
+| `rejected queued override (key=<k> op=<set\|clear>)` | The provider refused that entry. The value, the reason and the time are also appended to `pending_overrides.rejected.json`, and `urnet-tools status` shows a warning row for it. The reason is cut at 200 bytes on a character boundary. |
+| `failed to acquire pending_overrides.json lock, skipping merge` | The provider could not take the client's lock, normally a permission problem on the state dir. The queue is left for the next start. |
+| `control socket listening <duration> after the queue merge` | The whole startup span, not just the gap after the merge: the clock starts just before the startup merge and stops once the socket is bound and the second queue read and its live effects have run, so the number includes the startup merge and the second read. An op written to the queue before that second read is applied there the way the socket itself would: a live key (the tuning knobs, `/metrics`, the extender carriers and the rest of the live set) takes effect then, and a restart-only key is stored for the next start. The tool only queues while discovery sees no running provider, and a change sent while discovery sees the provider running but before its socket answers is refused with an error, not queued. When discovery reports the provider stopped and the socket dial fails, the tool queues the change, and the second read applies it only if that write lands before the read. The tool can pause before it takes the queue lock, so the provider can finish the second read first; the change then stays queued until a later start, and the tool does not try the socket again after it queues. |
+| `queued <set\|clear> <key>: live apply failed, takes effect on restart` | The re-read at listen time stored the setting, but the running process could not adopt its live part. The value is persisted, so the next restart applies it. |
+| `carrier live apply failed` | The extender role could not be replaced after the setting changed. The stored value still applies on the next start. |
+| `not appending to pending_overrides.rejected.json: it is not readable as a list of rejected overrides` | That file was left untouched for inspection, and the refused ops stay in the queue for the next start. |
+| `not appending to pending_overrides.rejected.json: the archive cannot be read` | The archive could not be read, so it was left untouched rather than overwritten, and the refused ops stay in the queue for the next start. |
+| `the queue <file> in <state dir> still cannot be saved, refusing the change` | The merge could not save the override queue at all, so `set`, `clear` and the `proxy audit` switch are refused, naming the queue file and the state directory, until the recovery rewrite works. That rewrite re-reads the queue under its lock and keeps the refused ops plus any command queued after the merge read it, and drops the ops that merge already applied, so a later start cannot replay them over the newer value. Reads keep answering and the provider keeps serving. |
+| `kept <n> override(s) queued in <file> after the merge read it` | The recovery rewrite found commands a client queued after the merge read the file. They stay in the queue with the refused ops instead of the file being replaced by the refused ops alone. |
 | `🔒 rejected connection` | A peer that does not own this provider tried to use the control socket. |
 
 > [!NOTE]

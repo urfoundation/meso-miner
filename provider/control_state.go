@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -61,6 +62,25 @@ type controlState struct {
 	// clears B). txMu makes the get-old → set/clear → persist → rollback unit
 	// atomic for this state.
 	txMu sync.Mutex
+	// serveGate holds socket mutations back until the listen-time queue merge
+	// and the live effects it starts have finished. A set or clear served
+	// between the listener binding and that merge used to be acknowledged and
+	// persisted and then overwritten by the older queued op, and the queued
+	// op's live effects could run after the newer change. Socket mutations
+	// take it for reading; the merge holds it for writing. txMu alone cannot
+	// order these, because the socket transaction can finish before the merge
+	// reads the queue.
+	serveGate sync.RWMutex
+	// queueStuckMu guards queueStuck. It is separate from mu because the
+	// recovery retry writes files and must not hold the value lock while it
+	// does.
+	queueStuckMu sync.Mutex
+	// queueStuck is set when the merge can neither archive the ops it refused
+	// nor rewrite the queue down to just them. The queue then still holds ops
+	// the merge applied, so the next start would replay them over any newer
+	// acknowledged write. Socket mutations retry the rewrite once and are
+	// refused until it works; reads are never blocked.
+	queueStuck *stuckControlQueue
 	// shutdownFn, when non-nil, triggers the same graceful shutdown path
 	// as SIGTERM: cancel the main context so all goroutines drain, then
 	// the deferred flushRetentionEvents / cleanupControlSocket run. Set by
@@ -79,6 +99,113 @@ func (s *controlState) setLifetimeContext(ctx context.Context) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lifetimeCtx = ctx
+}
+
+// holdMutations blocks socket mutations until the returned function is
+// called. The listen-time merge holds it across the bind, the merge and the
+// live effects, so no set or clear can land in the middle of the backlog.
+func (s *controlState) holdMutations() func() {
+	s.serveGate.Lock()
+	return s.serveGate.Unlock
+}
+
+// beginMutation marks one socket mutation (set, clear, audit switch) as in
+// progress, waiting out a listen-time merge and its live effects.
+func (s *controlState) beginMutation() { s.serveGate.RLock() }
+
+// endMutation releases the mutation mark.
+func (s *controlState) endMutation() { s.serveGate.RUnlock() }
+
+// stuckControlQueue is a queue the merge could not finalize: the file a
+// refusal names, the refused ops the retry writes back into it, and the head of
+// the file the merge read (how many ops, and their hash) so the retry can tell
+// those apart from a command a client appended after the read. The ops this
+// merge already applied stay in the queue until that write lands.
+type stuckControlQueue struct {
+	queuePath string
+	rejected  []rejectedPendingOverride
+	// consumed is how many ops at the head of the queue the merge read, and
+	// consumedHash is those ops. The retry drops exactly them, so a command
+	// appended after the merge read survives the recovery write.
+	consumed     int
+	consumedHash [sha256.Size]byte
+}
+
+// markQueueStuck records a queue the merge could not finalize. Every socket
+// mutation from then on retries the recovery rewrite before it changes
+// anything, because the queue still holds ops the merge applied and the next
+// start would replay them over the newer write. consumed is the whole queue
+// the merge read.
+func (s *controlState) markQueueStuck(queuePath string, rejected []rejectedPendingOverride, consumed []pendingOp) {
+	if len(rejected) == 0 {
+		return
+	}
+	s.queueStuckMu.Lock()
+	defer s.queueStuckMu.Unlock()
+	s.queueStuck = &stuckControlQueue{
+		queuePath:    queuePath,
+		rejected:     rejected,
+		consumed:     len(consumed),
+		consumedHash: pendingOpsHash(consumed),
+	}
+}
+
+// clearQueueStuck drops the mark once the queue no longer holds applied ops.
+func (s *controlState) clearQueueStuck() {
+	s.queueStuckMu.Lock()
+	defer s.queueStuckMu.Unlock()
+	s.queueStuck = nil
+}
+
+// resolveStuckQueue is the mutation class's gate on a queue the merge could
+// not finalize. It retries the recovery rewrite once, under the same
+// cross-process lock the merge and urnet-tools take, and clears the condition
+// when that works: the queue then holds the refused ops plus anything queued
+// after the merge read it, and none of the ops this process applied, so a
+// later write cannot be replayed over. A non-nil error names the queue file and
+// the state directory, and the caller must refuse its command without applying
+// or persisting anything. Reads never call this, so get, status and diag keep
+// answering while the queue is stuck.
+func (s *controlState) resolveStuckQueue() error {
+	s.queueStuckMu.Lock()
+	stuck := s.queueStuck
+	s.queueStuckMu.Unlock()
+	if stuck == nil {
+		return nil
+	}
+	err := rewriteStuckPendingOverrides(stuck)
+	if err != nil {
+		tlog("❌ [control] the queue %s in %s still cannot be saved, refusing the change: %s\n",
+			stuck.queuePath, filepath.Dir(stuck.queuePath), err)
+		return fmt.Errorf("the control queue %s in state directory %s holds overrides this process already applied and cannot be rewritten (%v); the change was refused and not applied. Fix the state directory and repeat the command",
+			stuck.queuePath, filepath.Dir(stuck.queuePath), err)
+	}
+	s.clearQueueStuck()
+	tlog("⚙️ [control] saved the refused overrides in %s and cleared the stuck queue\n", stuck.queuePath)
+	return nil
+}
+
+// rewriteStuckPendingOverrides performs the recovery write. It takes the
+// queue's cross-process lock and re-reads the file first, because a client
+// whose socket command got ENOENT can append to the queue after the merge read
+// it and writing the refused ops alone would drop that command. The write keeps
+// the refused ops and every op after the head the merge consumed, and drops
+// only that head, which the merge already applied. It is a var so a test can
+// prove the gate retries exactly once per mutation.
+var rewriteStuckPendingOverrides = func(stuck *stuckControlQueue) error {
+	release, err := acquirePendingOverridesLock(stuck.queuePath)
+	if err != nil {
+		return err
+	}
+	defer release()
+	kept, err := keptStuckQueueOps(stuck)
+	if err != nil {
+		return err
+	}
+	if appended := len(kept) - len(stuck.rejected); appended > 0 {
+		tlog("[control] kept %d override(s) queued in %s after the merge read it\n", appended, stuck.queuePath)
+	}
+	return writePendingOverridesFile(stuck.queuePath, kept)
 }
 
 // lifetimeContext returns the run context for control commands. Callers that

@@ -1,11 +1,15 @@
 package main
 
 import (
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // pendingOverridesPath returns ~/.urnetwork/pending_overrides.json — a
@@ -30,6 +34,21 @@ type pendingOp struct {
 	Value string `json:"value,omitempty"`
 }
 
+// mergedPendingOverride is one queued op the merge applied to the state. The
+// caller uses it to run the op's live part, because a queued op must reach a
+// running process the same way a socket set/clear does, not wait for the next
+// restart. The merge itself cannot run it: the live side effects and a carrier
+// restart must not hold txMu.
+type mergedPendingOverride struct {
+	Op    string
+	Key   string
+	Value string
+	// RestartCarrier is true when this op changes whether the extender
+	// carriers should be running, the same decision the socket's set/clear
+	// makes (carrierChangeOnSet, carrierChangeOnClear).
+	RestartCarrier bool
+}
+
 // mergePendingOverrides applies every queued change from
 // pending_overrides.json (in order) to state, persists the result, and
 // deletes the queue file. A missing queue file is the common case and not
@@ -43,10 +62,14 @@ type pendingOp struct {
 // we read but before we delete can never be dropped: urnet-tools blocks on
 // the flock until after we've renamed the file away, then writes a fresh
 // queue that the next startup consumes.
-func mergePendingOverrides(state *controlState) {
+// pendingOverridesAfterReadHook is nil in production. Tests set it to queue an
+// op between the merge's read and its delete, the window the lock closes.
+var pendingOverridesAfterReadHook func()
+
+func mergePendingOverrides(state *controlState) []mergedPendingOverride {
 	path, err := pendingOverridesPath()
 	if err != nil {
-		return
+		return nil
 	}
 
 	// Ensure the state dir exists so the lock file can be created — mirrors
@@ -55,13 +78,13 @@ func mergePendingOverrides(state *controlState) {
 	// instead of failing the lock acquire on a missing parent dir.
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		tlog("[control] failed to create %s dir, skipping merge: %s\n", filepath.Dir(path), err)
-		return
+		return nil
 	}
 
 	release, err := acquirePendingOverridesLock(path)
 	if err != nil {
 		tlog("[control] failed to acquire pending_overrides.json lock, skipping merge: %s\n", err)
-		return
+		return nil
 	}
 	defer release()
 
@@ -70,13 +93,16 @@ func mergePendingOverrides(state *controlState) {
 		if !os.IsNotExist(err) {
 			tlog("[control] failed to read pending_overrides.json, leaving it in place: %s\n", err)
 		}
-		return
+		return nil
 	}
 
 	var ops []pendingOp
 	if err := json.Unmarshal(data, &ops); err != nil {
 		tlog("[control] pending_overrides.json is malformed, leaving it in place for inspection: %s\n", err)
-		return
+		return nil
+	}
+	if pendingOverridesAfterReadHook != nil {
+		pendingOverridesAfterReadHook()
 	}
 
 	// Taking txMu across the whole apply+persist+delete makes this one logical
@@ -88,25 +114,51 @@ func mergePendingOverrides(state *controlState) {
 	defer state.txMu.Unlock()
 
 	applied := 0
+	var appliedOps []mergedPendingOverride
 	// Name each key that lands, not just the count: an operator who ran
 	// `urnet-tools set` while the provider was stopped needs to see THEIR
 	// setting registered on the next start, and "applied 3 override(s)"
 	// does not tell them which three.
 	var appliedDesc []string
+	var rejected []rejectedPendingOverride
 	for _, op := range ops {
+		// The old value decides whether the op flips the extender carriers,
+		// exactly as the socket's set/clear computes it, so read it before
+		// the op lands.
+		oldValue, _, hadOld := state.getWithMeta(op.Key)
+		restartCarrier := false
 		var applyErr error
 		switch op.Op {
 		case "set":
 			applyErr = state.setWithValue(op.Key, op.Value, SourcePending)
+			if applyErr == nil {
+				restartCarrier = carrierChangeOnSet(op.Key, op.Value, oldValue, hadOld)
+			}
 		case "clear":
 			applyErr = state.clear(op.Key)
+			if applyErr == nil {
+				restartCarrier = carrierChangeOnClear(op.Key, oldValue, hadOld)
+			}
 		default:
 			applyErr = fmt.Errorf("unknown op %q", op.Op)
 		}
 		if applyErr != nil {
-			tlog("[control] skipping invalid pending override (op=%q key=%q): %s\n", op.Op, op.Key, applyErr)
+			tlog("[control] rejected queued override (key=%q op=%q): %s. Kept in %s\n", op.Key, op.Op, applyErr, pendingOverridesRejectedFile)
+			rejected = append(rejected, rejectedPendingOverride{
+				Op:     op.Op,
+				Key:    op.Key,
+				Value:  op.Value,
+				Reason: applyErr.Error(),
+				At:     time.Now().UTC().Format(time.RFC3339),
+			})
 			continue
 		}
+		appliedOps = append(appliedOps, mergedPendingOverride{
+			Op:             op.Op,
+			Key:            op.Key,
+			Value:          op.Value,
+			RestartCarrier: restartCarrier,
+		})
 		if op.Op == "clear" {
 			appliedDesc = append(appliedDesc, "cleared "+op.Key)
 		} else {
@@ -118,13 +170,306 @@ func mergePendingOverrides(state *controlState) {
 	if applied > 0 {
 		if err := state.persist(); err != nil {
 			tlog("[control] applied %d pending override(s) in memory but failed to persist; leaving pending_overrides.json in place to retry next start: %s\n", applied, err)
-			return
+			return appliedOps
 		}
 		tlog("⚙️ [control] applied %d queued override(s) from pending_overrides.json: %s\n",
 			applied, strings.Join(appliedDesc, ", "))
 	}
 
+	// Keep every refused op. The operator saw a success from `urnet-tools set`
+	// and would otherwise have no trace of a value the provider threw away.
+	if err := recordRejectedPendingOverrides(path, rejected); err != nil {
+		// The queue is the only remaining copy of those refusals, so it must
+		// not be deleted. Rewrite it to hold just the refused ops: the ones
+		// this merge already committed must not be replayed by the retry.
+		if rerr := rewritePendingOverrides(path, rejected); rerr != nil {
+			tlog("[control] could not keep the refused overrides in pending_overrides.json either, leaving the queue untouched: %s\n", rerr)
+			// The queue still holds ops this merge applied, so a newer socket
+			// write would be replayed over by them on the next start. Record
+			// it: every later mutation retries this rewrite and is refused
+			// until it works.
+			state.markQueueStuck(path, rejected, ops)
+		}
+		return appliedOps
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		tlog("[control] applied pending overrides but failed to remove pending_overrides.json: %s\n", err)
+	} else {
+		// Nothing is left to replay, so a mark from an earlier failed merge
+		// no longer describes this queue.
+		state.clearQueueStuck()
 	}
+	return appliedOps
+}
+
+// rewritePendingOverrides replaces the queue with the ops the merge refused, so
+// a start that could not record them in pending_overrides.rejected.json still
+// retries exactly those. Only the merge calls this, and it holds the lock for
+// its whole body, so no command can have been appended since its read; the
+// mutation gate uses keptStuckQueueOps instead. The write is
+// temp-file-and-rename.
+func rewritePendingOverrides(queuePath string, rejected []rejectedPendingOverride) error {
+	ops := make([]pendingOp, 0, len(rejected))
+	for _, r := range rejected {
+		ops = append(ops, pendingOp{Op: r.Op, Key: r.Key, Value: r.Value})
+	}
+	return writePendingOverridesFile(queuePath, ops)
+}
+
+// pendingOpsHash is the identity of a run of queued ops: the merge records it
+// for the head of the queue it consumed, and the recovery retry checks it
+// before dropping that head, so an op appended after the merge read is never
+// mistaken for one the merge already applied. The ops are hashed after parsing,
+// so a re-encoded file with the same ops still matches.
+func pendingOpsHash(ops []pendingOp) [sha256.Size]byte {
+	encoded, err := json.Marshal(ops)
+	if err != nil {
+		// Every field is a string, so Marshal cannot fail; a zero hash then
+		// matches the empty head and the retry keeps the whole file.
+		return [sha256.Size]byte{}
+	}
+	return sha256.Sum256(encoded)
+}
+
+// keptStuckQueueOps re-reads the queue for the recovery write and returns every
+// op it must keep: the refused ops, then anything a client appended after the
+// merge read the file. It drops the head the merge consumed, and only when that
+// head still holds exactly the ops the merge read. If the file changed
+// underneath (a hand edit, or a second process), nothing is dropped: an error
+// says so and the caller leaves the queue alone, because the applied ops can no
+// longer be told apart from new ones. The caller holds the queue lock.
+func keptStuckQueueOps(stuck *stuckControlQueue) ([]pendingOp, error) {
+	kept := make([]pendingOp, 0, len(stuck.rejected))
+	for _, r := range stuck.rejected {
+		kept = append(kept, pendingOp{Op: r.Op, Key: r.Key, Value: r.Value})
+	}
+	data, err := os.ReadFile(stuck.queuePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// The queue was removed after the merge failed to finalize it, so
+			// the refused ops are all that is left to save.
+			return kept, nil
+		}
+		return nil, err
+	}
+	var ops []pendingOp
+	if err := json.Unmarshal(data, &ops); err != nil {
+		return nil, fmt.Errorf("%s is not readable as a list of overrides (%w); left untouched", stuck.queuePath, err)
+	}
+	if len(ops) < stuck.consumed || pendingOpsHash(ops[:stuck.consumed]) != stuck.consumedHash {
+		return nil, fmt.Errorf("%s changed since the merge read it: it does not start with the %d override(s) this process consumed, so the ones it applied cannot be told apart from newer ones; left untouched", stuck.queuePath, stuck.consumed)
+	}
+	return append(kept, ops[stuck.consumed:]...), nil
+}
+
+// writePendingOverridesFile replaces the queue file with ops. The caller holds the
+// queue's cross-process lock; the write is temp-file-and-rename so a reader
+// never sees a half-written queue.
+func writePendingOverridesFile(queuePath string, ops []pendingOp) error {
+	if ops == nil {
+		ops = []pendingOp{}
+	}
+	encoded, err := json.MarshalIndent(ops, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := queuePath + ".retry.tmp"
+	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, queuePath); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// applyQueueOnceControlSocketListens reads the queue again after the control
+// socket has bound. A command sent after the startup merge consumed the queue
+// but before the listener existed finds no socket, so urnet-tools queues it and
+// reports success; without this it would wait for the next restart. The same
+// lock, validation and logging as the startup merge apply, and the hotswap
+// successor calls it too, where the gap can be the whole parent drain budget.
+// mergedAt is the time of the startup merge, for the log line; a zero value
+// skips the line.
+//
+// The ops this second read applies are the only ones with no replay after
+// them: startup's merge is followed by applyPersistedRuntimeTuning, which
+// replays every live key, and this re-read is not, so it applies each op's
+// live part itself, exactly as the socket's own set/clear would.
+func applyQueueOnceControlSocketListens(state *controlState, mergedAt time.Time) {
+	applyMergedOverrideEffects(state, mergePendingOverrides(state))
+	if !mergedAt.IsZero() {
+		tlog("[control] control socket listening %s after the queue merge\n", time.Since(mergedAt).Round(time.Millisecond))
+	}
+}
+
+// controlSocketBoundHook is nil in production. Tests set it to act in the gap
+// between the control socket accepting and the listen-time queue merge, which
+// is where a socket mutation used to overtake the queued backlog.
+var controlSocketBoundHook func(path string)
+
+// startControlSocketAndMergeQueue binds the control socket and then merges the
+// override queue again. Both the startup path and the hotswap takeover use it
+// so the ordering is one code path: socket mutations are held back from before
+// the bind until that merge and its live effects have finished, because a set
+// or clear acknowledged in between would be overwritten by the older queued op.
+func startControlSocketAndMergeQueue(ctx context.Context, state *controlState, mergedAt time.Time) (func(), error) {
+	releaseMutations := state.holdMutations()
+	cleanup, err := startControlSocket(ctx, state)
+	if err != nil {
+		releaseMutations()
+		return nil, err
+	}
+	if controlSocketBoundHook != nil {
+		if path, perr := controlSocketPath(); perr == nil {
+			controlSocketBoundHook(path)
+		}
+	}
+	applyQueueOnceControlSocketListens(state, mergedAt)
+	releaseMutations()
+	return cleanup, nil
+}
+
+// applyMergedOverrideEffects gives each op the merge just applied the same
+// live part the socket's set or clear runs after it persists: the live side
+// effect for a live key, the runtime default for a cleared one, and the
+// extender carrier restart a carrier-key change asks for. Anything without a
+// live effect is left to the running readers that re-read the state on their
+// next call, exactly as a socket set leaves it. The merge holds txMu for its
+// whole body, so this runs after it returns: a carrier restart drains roles
+// and must not happen under that lock.
+func applyMergedOverrideEffects(state *controlState, ops []mergedPendingOverride) {
+	restartCarrier := false
+	for _, op := range ops {
+		if liveEffectKeys[op.Key] {
+			var err error
+			if op.Op == "clear" {
+				err = applyLiveDefault(op.Key, state)
+			} else {
+				err = applyLiveSideEffect(op.Key, op.Value)
+			}
+			if err != nil {
+				// Persisted and in memory, so the next restart still applies
+				// it; say so rather than failing a command nobody is waiting on.
+				tlog("⚠️ [control] queued %s %s: live apply failed, takes effect on restart: %s\n", op.Op, op.Key, err)
+			}
+		}
+		if op.RestartCarrier {
+			restartCarrier = true
+		}
+	}
+	if !restartCarrier {
+		return
+	}
+	if err := restartExtenderCarriers(); err != nil {
+		tlog("⚠️ [control] carrier live apply failed: %s\n", err)
+	}
+}
+
+// restartExtenderCarriers replaces the running extender role after a queued
+// op changed a carrier key. A var so the listen-time apply can be proven to
+// ask for it, and only when the key's on/off actually moved.
+var restartExtenderCarriers = func() error {
+	return globalExtenderManager.RestartCarriers()
+}
+
+// pendingOverridesRejectedFile holds the queued ops the merge refused. It sits
+// beside pending_overrides.json in the state dir, and is a plain JSON array a
+// person can read and edit: op, key, value, the reason the provider refused it,
+// and when.
+const pendingOverridesRejectedFile = "pending_overrides.rejected.json"
+
+// maxRejectedPendingOverrides bounds the file. A queue retried by a script
+// could otherwise grow it without limit, and the newest entries are the ones an
+// operator needs.
+const maxRejectedPendingOverrides = 50
+
+// maxRejectedPendingReasonBytes keeps one long validation error (a value echo)
+// from dominating a hand-read file.
+const maxRejectedPendingReasonBytes = 200
+
+// truncatePendingReasonBytes shortens s to at most max bytes without splitting
+// a UTF-8 rune. The reason is the provider's own validation message, which can
+// echo the value an operator wrote; a cut inside a multi-byte rune leaves
+// invalid UTF-8, which a hand reader sees as mojibake and strict consumers
+// reject. A cut between a rune's lead byte and its continuation bytes would do
+// that wherever the pretty-printed line breaks, so back up to the rune start.
+func truncatePendingReasonBytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	// s[max] is inside the string (max < len(s)), so it is a valid index; a
+	// continuation byte there means the rune that starts before it would be
+	// split, so move back to that rune's first byte.
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
+	}
+	return s[:max]
+}
+
+// rejectedPendingOverride is one queued op the merge refused, with the reason
+// and the time it was seen.
+type rejectedPendingOverride struct {
+	Op     string `json:"op"`
+	Key    string `json:"key"`
+	Value  string `json:"value,omitempty"`
+	Reason string `json:"reason"`
+	At     string `json:"at"`
+}
+
+// recordRejectedPendingOverrides appends the ops this merge refused to
+// pending_overrides.rejected.json, keeping the newest
+// maxRejectedPendingOverrides entries. The caller already holds the queue lock,
+// so no second lock is needed; the write is temp-file-and-rename so a reader
+// never sees a half-written file.
+//
+// A failure is returned, not only logged: the caller still holds the queue and
+// has to keep the refused ops there, or the refusal exists nowhere. An archive
+// that cannot be read counts as a failure too — overwriting it would lose the
+// earlier rejections, so only a missing file is empty history.
+func recordRejectedPendingOverrides(queuePath string, rejected []rejectedPendingOverride) error {
+	if len(rejected) == 0 {
+		return nil
+	}
+	path := filepath.Join(filepath.Dir(queuePath), pendingOverridesRejectedFile)
+	var existing []rejectedPendingOverride
+	data, err := os.ReadFile(path)
+	switch {
+	case err == nil && len(data) > 0:
+		if uerr := json.Unmarshal(data, &existing); uerr != nil {
+			// Never overwrite a file we cannot read: it may hold entries an
+			// operator still needs. Say so and leave it alone.
+			tlog("[control] not appending to %s: it is not readable as a list of rejected overrides: %s\n", pendingOverridesRejectedFile, uerr)
+			return fmt.Errorf("%s is not readable as a list of rejected overrides: %w", pendingOverridesRejectedFile, uerr)
+		}
+	case err != nil && !os.IsNotExist(err):
+		tlog("[control] not appending to %s: the archive cannot be read: %s\n", pendingOverridesRejectedFile, err)
+		return fmt.Errorf("read %s: %w", pendingOverridesRejectedFile, err)
+	}
+	for _, r := range rejected {
+		if len(r.Reason) > maxRejectedPendingReasonBytes {
+			r.Reason = truncatePendingReasonBytes(r.Reason, maxRejectedPendingReasonBytes) + "..."
+		}
+		existing = append(existing, r)
+	}
+	if len(existing) > maxRejectedPendingOverrides {
+		existing = existing[len(existing)-maxRejectedPendingOverrides:]
+	}
+	encoded, err := json.MarshalIndent(existing, "", "  ")
+	if err != nil {
+		tlog("[control] failed to encode %s: %s\n", pendingOverridesRejectedFile, err)
+		return fmt.Errorf("encode %s: %w", pendingOverridesRejectedFile, err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(encoded, '\n'), 0o600); err != nil {
+		tlog("[control] failed to write %s: %s\n", pendingOverridesRejectedFile, err)
+		return fmt.Errorf("write %s: %w", pendingOverridesRejectedFile, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		tlog("[control] failed to replace %s: %s\n", pendingOverridesRejectedFile, err)
+		return fmt.Errorf("replace %s: %w", pendingOverridesRejectedFile, err)
+	}
+	return nil
 }

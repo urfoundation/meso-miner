@@ -114,7 +114,9 @@ On a host where OpenRC is the running init system, the lifecycle commands (`star
 | `config [--json]` | Show every provider setting with the source it came from (`socket`, `env`, `pending`, `legacy`, `default`). The provider is the single source of truth; this is what it actually believes. |
 | `set <key> <value>` | Set a runtime setting over the control socket. Prints `⚠ <key> requires a restart to take effect` when the provider reports the key has no live effect. Queued to `pending_overrides.json` when the provider is down. |
 | `set <key>` | Show one setting's current value. Reads are not logged at the provider, because `status` polls them on every invocation. |
-| `set <key> off` | Clear a runtime setting and restore its default. For most keys this means dropping the override and reverting to the startup default. For `proxy-ipv6-probe`, `proxy-udp-ipv6` and `proxy-dualstack` the value `"off"` is stored persistently and survives restarts, so the default comes back only when the key is set to `on`. |
+| `set <key> off` | Clear or disable the setting, depending on the key. Same queueing behavior. For the keys where `off` is a stored value it does not clear the override; for other keys, such as `gogc` and `gomemlimit`, `off` returns the provider to its default instead of disabling anything. See each key's description. |
+| `unset <key>` | Clear a runtime setting so the provider follows its unit and code default again, including the keys where `off` is a value. Applies live over the control socket, or queues a clear for the next start when the provider is stopped. Confirm-gated. |
+| `get <key>` | Show one setting with where the answer came from: the live socket, `(queued)` in `pending_overrides.json`, `(stored)` in `provider_state.json`, or the startup default. |
 | `history [limit]` | Show the provider's command audit trail from its 1000-entry circular ring. Defaults to the last 50, maximum 100. |
 | `dashboard` | Rich terminal status panel: state indicators, active settings, proxy sources, and restart warnings. Aliases `dash`, `panel`. |
 | `baseline show [-n N] [--json]` | Show the newest rows of this box's own behaviour record: UTC time, kind, version, proxies up against desired, RSS, host memory available, swap, and the file's first and last timestamps and size. Default 20 rows, at most 200. Reads `~/.urnetwork/baseline.jsonl` directly, so it works on a box whose provider is stopped. |
@@ -421,7 +423,11 @@ urnet-tools set node-name off
 **When the provider is stopped**, the change is written to
 `~/.urnetwork/pending_overrides.json` instead (flock-guarded, so the CLI and the
 installer's shell helpers cannot lose each other's writes) and merged atomically
-on the next start.
+on the next start. If the provider cannot save that queue when it starts, `set`,
+`clear` and `proxy audit on|off` are refused with an error that names the queue
+file and the state directory, and the change is not applied, until the queue can
+be written again. `get`, `status` and the other read commands keep answering, and
+the provider keeps serving.
 
 **Confirming the change registered.** The CLI's exit code only tells you the
 request was accepted. The provider logs the change itself, which is the
