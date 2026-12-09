@@ -329,6 +329,127 @@ func isMalformedControlClaimErr(err error) bool {
 	return errors.As(err, &syntaxErr) || errors.As(err, &typeErr)
 }
 
+// controlPlannedBatch is one batch a start would apply, as the read-only
+// planner found it: a claimed file with its ops, or the fresh queue (Claim nil).
+type controlPlannedBatch struct {
+	Claim *controlClaimFile
+	Ops   []pendingOp
+	// Landed is set when the receipts prove a claimed batch already committed.
+	// The merge only removes such a file; the seed ignores its ops.
+	Landed bool
+}
+
+// controlSkippedClaim is a claimed file the planner passed over because it is
+// provably malformed: it does not parse as a list of overrides, so it can never
+// be applied and it holds no value that could replay over a newer write. It
+// stays on disk for inspection; later batches are applied in order past it.
+type controlSkippedClaim struct {
+	Path string
+	Err  error
+}
+
+// controlOverlayPlan is what the queue and the claimed files hold, in the order
+// a start applies them, computed without renaming, persisting or deleting
+// anything. The merge executes the plan; the startup env seed folds it.
+type controlOverlayPlan struct {
+	Batches []controlPlannedBatch
+	// Skipped holds the claimed files that are provably malformed and were
+	// passed over: they hold no applicable value, so later batches are still
+	// planned in sequence order.
+	Skipped []controlSkippedClaim
+	// StopErr is set when the plan could not be completed: the file in
+	// StopPath is left in place by the caller. Everything in Batches before
+	// it is still in order.
+	StopErr  error
+	StopPath string
+}
+
+// controlQueueFile is the queue name inside a state directory. The planner
+// works on a directory a caller already resolved, so it can read the queue
+// without the environment.
+const controlQueueFile = "pending_overrides.json"
+
+// planControlOverlay reads the claimed files in sequence order and then the
+// fresh queue. It is the one place that decides what a start would apply, so
+// the mutating merge and the read-only startup seed can never disagree about
+// order or precedence. A claimed file with a matching receipt is planned as
+// Landed; a file that cannot be read or cannot be proven applied stops the plan
+// rather than being skipped, because applying a newer batch over an unresolved
+// older one is how a value gets replayed out of order.
+func planControlOverlay(dir string, applied *controlAppliedClaims) controlOverlayPlan {
+	var plan controlOverlayPlan
+	claims, err := listControlClaims(dir)
+	if err != nil {
+		plan.StopErr = err
+		plan.StopPath = dir
+		return plan
+	}
+	for _, claim := range claims {
+		ops, err := readControlClaimOps(claim.Path)
+		if err != nil {
+			if isMalformedControlClaimErr(err) {
+				// Provably malformed: it can never be applied, so it holds no
+				// value that could replay. Leave it and plan past it.
+				plan.Skipped = append(plan.Skipped, controlSkippedClaim{Path: claim.Path, Err: err})
+				continue
+			}
+			plan.StopErr = err
+			plan.StopPath = claim.Path
+			return plan
+		}
+		landed, err := claimApplied(claim, applied)
+		if err != nil {
+			plan.StopErr = err
+			plan.StopPath = claim.Path
+			return plan
+		}
+		claim := claim
+		plan.Batches = append(plan.Batches, controlPlannedBatch{Claim: &claim, Ops: ops, Landed: landed})
+	}
+	queuePath := filepath.Join(dir, controlQueueFile)
+	data, err := os.ReadFile(queuePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return plan
+		}
+		plan.StopErr = err
+		plan.StopPath = queuePath
+		return plan
+	}
+	var ops []pendingOp
+	if err := json.Unmarshal(data, &ops); err != nil {
+		plan.StopErr = fmt.Errorf("%s is malformed: %w", controlQueueFile, err)
+		plan.StopPath = queuePath
+		return plan
+	}
+	plan.Batches = append(plan.Batches, controlPlannedBatch{Ops: ops})
+	return plan
+}
+
+// controlOverlayValues folds a plan onto a copy of values, in plan order, and
+// returns the effective overlay. It applies nothing: a batch the receipts prove
+// landed contributes nothing, and a set or clear only changes the copy.
+func controlOverlayValues(values map[string]string, plan controlOverlayPlan) map[string]string {
+	out := make(map[string]string, len(values))
+	for k, v := range values {
+		out[k] = v
+	}
+	for _, batch := range plan.Batches {
+		if batch.Landed {
+			continue
+		}
+		for _, op := range batch.Ops {
+			switch op.Op {
+			case "set":
+				out[op.Key] = op.Value
+			case "clear":
+				delete(out, op.Key)
+			}
+		}
+	}
+	return out
+}
+
 // claimApplied requires the matching ID even below the high-water mark. A
 // surviving file without a matching receipt must never be silently replayed.
 func claimApplied(claim controlClaimFile, applied *controlAppliedClaims) (bool, error) {
