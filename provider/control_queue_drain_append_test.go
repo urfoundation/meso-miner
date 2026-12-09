@@ -39,7 +39,7 @@ func appendQueuedOpToFile(t *testing.T, path string, ops ...pendingOp) {
 // append starts a fresh queue that the next read applies after the batch that
 // came before it, in order. Nothing the merge applied is in that file, so it
 // cannot be replayed over a newer acknowledged value.
-func TestStuckQueueRetryKeepsACommandAppendedAfterTheMerge(t *testing.T) {
+func TestDrainKeepsACommandAppendedAfterTheMerge(t *testing.T) {
 	home := withTempHome(t)
 	dir := stateDirFor(home)
 	path := writePendingOverrides(t, home, `[{"op":"set","key":"proxy_url_max","value":"7"}]`)

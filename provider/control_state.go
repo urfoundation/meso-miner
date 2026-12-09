@@ -41,6 +41,19 @@ type controlAppliedClaims struct {
 	Receipts  []controlClaimReceipt `json:"receipts,omitempty"`
 }
 
+// supersededControlOp records that a socket mutation persisted a value after op
+// Index of the claimed batch (Seq, ID) was read but not committed, and wrote the
+// same key. The op must never be applied later: its batch may still be on disk
+// and would otherwise replay the older value over the acknowledged one. The
+// pair (seq, index) is the op's identity, so the record survives restarts,
+// retries and a refused archive without needing the queue lock.
+type supersededControlOp struct {
+	Seq   uint64 `json:"seq"`
+	ID    string `json:"id"`
+	Index int    `json:"index"`
+	Key   string `json:"key"`
+}
+
 // controlStateEnvelope is the v2 on-disk format for provider_state.json.
 // It wraps the values map with a version tag and per-key metadata.
 type controlStateEnvelope struct {
@@ -48,6 +61,9 @@ type controlStateEnvelope struct {
 	Values        map[string]string     `json:"values"`
 	Meta          map[string]configMeta `json:"meta,omitempty"`
 	AppliedClaims *controlAppliedClaims `json:"applied_claims,omitempty"`
+	// Superseded keeps the queued ops a later socket write overrode, so a
+	// claimed batch that lands after that write cannot replay them.
+	Superseded []supersededControlOp `json:"superseded_claims,omitempty"`
 }
 
 // controlState is the provider's own in-memory record of every runtime
@@ -63,6 +79,10 @@ type controlState struct {
 	values        map[string]string
 	meta          map[string]configMeta
 	appliedClaims *controlAppliedClaims
+	// superseded holds the queued ops a socket mutation wrote over. They are
+	// persisted with the values, so a claimed batch that survives a failed
+	// commit cannot replay them at the next start.
+	superseded []supersededControlOp
 	// passthrough preserves unrecognized keys from v2 envelopes across
 	// load -> persist round-trips so a rollback doesn't drop them.
 	passthroughValues map[string]string
@@ -440,12 +460,13 @@ func (s *controlState) replaceAll(values map[string]string) {
 // reload's applied claim receipts: the envelope carries them, so the adopted
 // state must too, or a claimed file whose receipt proves it landed would look
 // unproven to the next merge and be replayed over a newer acknowledged value.
-func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta, claims *controlAppliedClaims) {
+func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta, claims *controlAppliedClaims, superseded []supersededControlOp) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.values = values
 	s.meta = meta
 	s.appliedClaims = claims
+	s.superseded = superseded
 	// Preserve passthrough maps — loadControlState already loaded them
 	// from disk; resetting here would drop forward-compatible keys.
 }
@@ -491,6 +512,7 @@ func (s *controlState) snapshotV2() controlStateEnvelope {
 		Values:        vals,
 		Meta:          meta,
 		AppliedClaims: claims,
+		Superseded:    append([]supersededControlOp(nil), s.superseded...),
 	}
 }
 
@@ -594,6 +616,7 @@ func loadControlState() (*controlState, error) {
 	var envelope controlStateEnvelope
 	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Version > 0 {
 		s.appliedClaims = envelope.AppliedClaims
+		s.superseded = envelope.Superseded
 		for k, v := range envelope.Values {
 			if controlKeys[k] {
 				s.values[k] = v

@@ -6,10 +6,10 @@ import (
 )
 
 // A hot-swap hands the state directory to a successor that loads
-// provider_state.json fresh and adopts it with replaceAllWithMeta. The receipts
-// have to survive that reload and every persist on the way, or the successor
-// sees a claimed file with no proof it landed and either replays it over a newer
-// acknowledged value or leaves it in place forever.
+// provider_state.json fresh. The receipts have to survive that reload and every
+// persist on the way, or the successor sees a claimed file with no proof it
+// landed and either replays it over a newer acknowledged value or leaves it in
+// place forever.
 func TestHotSwapReloadKeepsClaimReceipts(t *testing.T) {
 	home := withTempHome(t)
 	dir := stateDirFor(home)
@@ -32,53 +32,56 @@ func TestHotSwapReloadKeepsClaimReceipts(t *testing.T) {
 		t.Fatalf("parent receipts = %+v, want one", parent.appliedClaims)
 	}
 
-	// The successor loads the state the parent persisted and adopts it the way
-	// the promoted candidate does on takeover: values, meta and the receipts
-	// together. This is the hot-swap reload: the receipts are part of the
-	// envelope, not of the process.
+	// The successor loads the state the parent persisted. This is the hot-swap
+	// reload: the receipts are part of the envelope, not of the process.
 	controlClaimStageHook = nil
-	reloaded, err := loadControlState()
+	successor, err := loadControlState()
 	if err != nil {
 		t.Fatalf("loadControlState: %v", err)
 	}
-	if reloaded.appliedClaims == nil || reloaded.appliedClaims.HighWater != 1 ||
-		len(reloaded.appliedClaims.Receipts) != 1 {
-		t.Fatalf("reloaded receipts after the reload = %+v, want the parent's", reloaded.appliedClaims)
-	}
-	successor := newControlState()
-	successor.replaceAllWithMeta(reloaded.values, reloaded.meta, reloaded.appliedClaims)
-	if successor.appliedClaims == nil || len(successor.appliedClaims.Receipts) != 1 {
-		t.Fatalf("adopted receipts = %+v, want the reloaded claim receipt", successor.appliedClaims)
+	if successor.appliedClaims == nil || successor.appliedClaims.HighWater != 1 ||
+		len(successor.appliedClaims.Receipts) != 1 {
+		t.Fatalf("successor receipts after the reload = %+v, want the parent's", successor.appliedClaims)
 	}
 	if v, ok := successor.get("proxy_url_max"); !ok || v != "7" {
 		t.Fatalf("successor value = %q (%v), want 7", v, ok)
 	}
 
-	// A socket mutation after the reload persists the successor's whole
-	// envelope, receipts included.
-	if resp := handleControlRequest(successor, controlRequest{Cmd: "set", Key: "node_name", Value: "nyc-1"}); !resp.OK {
-		t.Fatalf("set after the reload was refused: %+v", resp)
+	// A persist after the reload writes the successor's whole envelope,
+	// receipts included: that is the half of the handoff a crash between two
+	// persists would expose.
+	if err := successor.persist(); err != nil {
+		t.Fatalf("persist: %v", err)
 	}
-	afterPersist, err := loadControlState()
+	reloaded, err := loadControlState()
 	if err != nil {
 		t.Fatalf("loadControlState: %v", err)
 	}
-	if afterPersist.appliedClaims == nil || len(afterPersist.appliedClaims.Receipts) != 1 {
-		t.Fatalf("receipts after a socket persist = %+v, want the claim receipt", afterPersist.appliedClaims)
+	if reloaded.appliedClaims == nil || len(reloaded.appliedClaims.Receipts) != 1 {
+		t.Fatalf("receipts after a persist = %+v, want the claim receipt", reloaded.appliedClaims)
 	}
 
-	// The next merge removes the receipted file instead of replaying it, and
-	// the value stays the one the batch committed.
-	if applied := mergePendingOverrides(afterPersist); len(applied) != 0 {
+	// A socket mutation now drains the receipted file itself: it is removed
+	// without its ops being applied again, and the committed value stays.
+	if resp := handleControlRequest(reloaded, controlRequest{Cmd: "set", Key: "node_name", Value: "nyc-1"}); !resp.OK {
+		t.Fatalf("set after the reload was refused: %+v", resp)
+	}
+	if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
+		t.Fatalf("the socket mutation left the receipted claimed file on disk: %v", err)
+	}
+
+	// The next merge has nothing to replay, and the values are the ones the
+	// batches committed.
+	if applied := mergePendingOverrides(reloaded); len(applied) != 0 {
 		t.Fatalf("the successor replayed the receipted batch: %+v", applied)
 	}
 	if _, err := os.Stat(claimPath); !os.IsNotExist(err) {
 		t.Fatalf("receipted claimed file survived the successor's merge: %v", err)
 	}
-	if v, ok := afterPersist.get("proxy_url_max"); !ok || v != "7" {
+	if v, ok := reloaded.get("proxy_url_max"); !ok || v != "7" {
 		t.Fatalf("value after the successor's merge = %q (%v), want 7", v, ok)
 	}
-	if v, ok := afterPersist.get("node_name"); !ok || v != "nyc-1" {
+	if v, ok := reloaded.get("node_name"); !ok || v != "nyc-1" {
 		t.Fatalf("node_name after the successor's merge = %q (%v), want nyc-1", v, ok)
 	}
 
