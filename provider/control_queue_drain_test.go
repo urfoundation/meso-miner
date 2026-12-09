@@ -116,6 +116,8 @@ func TestSocketAuditSwitchDrainsTheQueueFirst(t *testing.T) {
 	home := withTempHome(t)
 	makeStateDir(t, home)
 	path := writePendingOverrides(t, home, `[{"op":"set","key":"proxy_audit","value":"off"}]`)
+	// The live audit switch is process-wide; a stub keeps it out of later tests.
+	stubLiveSideEffect(t)
 
 	state := newControlState()
 	resp := handleControlRequest(state, controlRequest{Cmd: "audit", Action: "on"})
