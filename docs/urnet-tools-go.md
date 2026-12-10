@@ -115,7 +115,7 @@ On a host where OpenRC is the running init system, the lifecycle commands (`star
 | `set <key> <value>` | Set a runtime setting over the control socket. Prints `⚠ <key> requires a restart to take effect` when the provider reports the key has no live effect. Queued to `pending_overrides.json` when the provider is down. |
 | `set <key>` | Show one setting's current value. Reads are not logged at the provider, because `status` polls them on every invocation. |
 | `set <key> off` | Clear or disable the setting, depending on the key. Same queueing behavior. For the keys where `off` is a stored value it does not clear the override; for other keys, such as `gogc` and `gomemlimit`, `off` returns the provider to its default instead of disabling anything. See each key's description. |
-| `unset <key>` | Clear a runtime setting so the provider follows its unit and code default again, including the keys where `off` is a value. Applies live over the control socket, or queues a clear for the next start when the provider is stopped. Confirm-gated. |
+| `unset <key>` | Clear a runtime setting so the provider follows its unit and code default again, including the keys where `off` is a value. Applies live over the control socket (the restart-only keys `profile` and `ramlogs` take effect after a restart), or queues a clear for the next start when the provider is stopped. Confirm-gated. |
 | `get <key>` | Show one setting with where the answer came from: the live socket, `(queued)` in `pending_overrides.json`, `(stored)` in `provider_state.json`, or the startup default. |
 | `history [limit]` | Show the provider's command audit trail from its 1000-entry circular ring. Defaults to the last 50, maximum 100. |
 | `dashboard` | Rich terminal status panel: state indicators, active settings, proxy sources, and restart warnings. Aliases `dash`, `panel`. |
@@ -423,11 +423,26 @@ urnet-tools set node-name off
 **When the provider is stopped**, the change is written to
 `~/.urnetwork/pending_overrides.json` instead (flock-guarded, so the CLI and the
 installer's shell helpers cannot lose each other's writes) and merged atomically
-on the next start. If the provider cannot save that queue when it starts, `set`,
-`clear` and `proxy audit on|off` are refused with an error that names the queue
-file and the state directory, and the change is not applied, until the queue can
-be written again. `get`, `status` and the other read commands keep answering, and
-the provider keeps serving.
+on the next start. The queue and the live socket are ordered by that same lock:
+a socket `set`, `clear` or `proxy audit on|off` first applies the older queued
+changes, then the one you just sent, so the newer value is the one the next start
+keeps. A queued value is applied once, even when the provider is killed, restarted or hot
+swapped at any point. The provider renames the queue to
+`pending_overrides.claimed.<seq>.<id>`, applies that file, and saves the values with
+a receipt before it deletes it. The guarantee covers a process crash. It does not
+cover power loss. After a power loss that undoes the removal of a claimed file, the file can come back without its receipt. The provider replays nothing from it and stops applying queued changes at that file, and the log names it. Remove that file to continue. The queue never stops the provider. A queued change it cannot
+commit stays in its claimed file and is retried on the next start or the next
+command, and an older queued value for the same key is applied first and then replaced by
+the newer socket value. Only a same-key value the drain could not commit is
+superseded and never replayed. If the provider is killed while a socket command is
+being saved, after the queued value for its key was dropped and before the new value
+was saved, both values are lost and the command is not acknowledged. Queue the value again. Two refusals remain: when the provider cannot lock the queue
+file, or cannot read or rewrite it, and when it cannot list the claimed
+override files. It refuses that one command and applies nothing. The
+error names the queue file and the state directory. Check the permissions of
+the state directory and the open file limit of the provider. A claimed file that cannot
+be read as a list of changes is left in place for inspection and reported once per
+start. `get`, `status` and the other read commands always answer.
 
 **Confirming the change registered.** The CLI's exit code only tells you the
 request was accepted. The provider logs the change itself, which is the
@@ -436,7 +451,7 @@ authoritative confirmation:
 ```text
 ⚙️ [control] set node-name=atl-1 (was unset)
 ⚙️ [control] cleared node-name (was atl-1)
-⚙️ [control] applied 2 queued override(s) from pending_overrides.json: profile=v8, cleared gogc
+⚙️ [control] applied 2 queued override(s) from pending_overrides.claimed.00000000000000000001.4f1c0a9e7d2b4c6f8a0e2d4b6c8a0e2d: profile=v8, cleared gogc
 ```
 
 Rejected changes log too, so a setting that did not take explains itself:

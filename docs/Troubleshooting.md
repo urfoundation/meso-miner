@@ -316,7 +316,11 @@ urnet-tools logs | grep -E '\[control\]|\[identity\]'
 | Log line | Meaning |
 | :--- | :--- |
 | `⚙️ [control] set <key>=<v> (was <old>)` | Applied live. Nothing more to do. |
-| `⚙️ [control] applied N queued override(s) ... : <keys>` | The provider was stopped when you ran the command. The change was queued and applied when it started. |
+| `⚙️ [control] applied N queued override(s) from <file>: <keys>` | The provider was stopped when you ran the command. The change was queued and applied when it started (the file is the claimed queue file it came from). |
+| `[control] skipped queued override (key=<k> op=<op>) from <file>: a later socket write changed the same key` | A command on the control socket wrote this key after the change was queued, so the queued value is not applied. Nothing to do. |
+| `[control] <error>, leaving <file> in place for inspection` | The provider cannot tell whether this claimed file was already applied, or cannot read it. It does not apply anything newer over it. Read the file. It can hold several queued changes, so run each change you still need again before you remove the file. After a power loss the file can be one that was already applied, and removing it lets the queue continue. |
+| `❌ [control] set <key>=<v> refused: cannot lock the control queue ...` | The provider could not lock or rewrite the queue file. The error names the queue file and the state directory. Check the owner and the mode of both. |
+| `❌ [control] set <key>=<v> refused: the control queue <file> in state directory <dir> cannot settle this change: the claimed override files cannot be listed ...` | The provider could not list the claimed override files, so nothing was applied. Check that the provider user can read and search the state directory and that the provider is not out of open files. Run the command again after that. |
 | `⚠️ [control] ... persisted but live apply failed ...` | Saved, and it takes effect on the next restart. The live part failed. |
 | `❌ [control] set <key>=<v> rejected: ...` | Not applied. The message says why. |
 | `❌ [control] set <key>=<v> refused: ...` (also `clear` and `audit`) | Not applied, because the provider could not rewrite an old queue file. Check the permissions and disk space of the state directory, then run the command again. |

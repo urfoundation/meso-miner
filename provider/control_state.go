@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -28,12 +27,58 @@ type configMeta struct {
 	SetAt  time.Time `json:"set_at,omitempty"`
 }
 
+// controlClaimReceipt identifies a claimed queue file whose effects have been
+// persisted. Sequence numbers establish ordering; IDs prevent a different
+// file with the same sequence from being mistaken for an applied claim.
+type controlClaimReceipt struct {
+	Seq uint64 `json:"seq"`
+	ID  string `json:"id"`
+}
+
+type controlAppliedClaims struct {
+	HighWater uint64                `json:"high_water"`
+	Receipts  []controlClaimReceipt `json:"receipts,omitempty"`
+}
+
+// supersededControlOp records that a socket mutation persisted a value after op
+// Index of the claimed batch (Seq, ID) was read but not committed, and wrote the
+// same key. The op must never be applied later: its batch may still be on disk
+// and would otherwise replay the older value over the acknowledged one. The
+// pair (seq, index) is the op's identity, so the record survives restarts,
+// retries and a refused archive without needing the queue lock.
+type supersededControlOp struct {
+	Seq   uint64 `json:"seq"`
+	ID    string `json:"id"`
+	Index int    `json:"index"`
+	Key   string `json:"key"`
+}
+
+// supersededKeyOp records that a socket mutation wrote Key after every claimed
+// batch up to sequence Seq, without needing to read or list that batch's ops.
+// Any op for Key in a claimed file whose sequence is at or below Seq is dead on
+// replay, even when the file could not be read when the mutation ran. This is
+// the durable supersession that covers a transient read error and a rename the
+// drain misreported as failed; the (seq, id, index) records stay for the exact
+// ops a drain did read.
+type supersededKeyOp struct {
+	Key string `json:"key"`
+	Seq uint64 `json:"seq"`
+}
+
 // controlStateEnvelope is the v2 on-disk format for provider_state.json.
 // It wraps the values map with a version tag and per-key metadata.
 type controlStateEnvelope struct {
-	Version int                   `json:"version"`
-	Values  map[string]string     `json:"values"`
-	Meta    map[string]configMeta `json:"meta,omitempty"`
+	Version       int                   `json:"version"`
+	Values        map[string]string     `json:"values"`
+	Meta          map[string]configMeta `json:"meta,omitempty"`
+	AppliedClaims *controlAppliedClaims `json:"applied_claims,omitempty"`
+	// Superseded keeps the queued ops a later socket write overrode, so a
+	// claimed batch that lands after that write cannot replay them.
+	Superseded []supersededControlOp `json:"superseded_claims,omitempty"`
+	// SupersededKeys records a key written after every claim up to Seq. It
+	// needs no readable claim file, so it covers a read error and a rename the
+	// drain could not list when the write landed.
+	SupersededKeys []supersededKeyOp `json:"superseded_keys,omitempty"`
 }
 
 // controlState is the provider's own in-memory record of every runtime
@@ -45,9 +90,17 @@ type controlStateEnvelope struct {
 // file apply. All access goes through this type's methods, which hold mu for
 // their whole body.
 type controlState struct {
-	mu     sync.RWMutex
-	values map[string]string
-	meta   map[string]configMeta
+	mu            sync.RWMutex
+	values        map[string]string
+	meta          map[string]configMeta
+	appliedClaims *controlAppliedClaims
+	// superseded holds the queued ops a socket mutation wrote over. They are
+	// persisted with the values, so a claimed batch that survives a failed
+	// commit cannot replay them at the next start.
+	superseded []supersededControlOp
+	// supersededKeys holds a key written after every claim up to a sequence.
+	// It is the supersession that needs no readable claim file.
+	supersededKeys []supersededKeyOp
 	// passthrough preserves unrecognized keys from v2 envelopes across
 	// load -> persist round-trips so a rollback doesn't drop them.
 	passthroughValues map[string]string
@@ -71,16 +124,10 @@ type controlState struct {
 	// order these, because the socket transaction can finish before the merge
 	// reads the queue.
 	serveGate sync.RWMutex
-	// queueStuckMu guards queueStuck. It is separate from mu because the
-	// recovery retry writes files and must not hold the value lock while it
-	// does.
-	queueStuckMu sync.Mutex
-	// queueStuck is set when the merge can neither archive the ops it refused
-	// nor rewrite the queue down to just them. The queue then still holds ops
-	// the merge applied, so the next start would replay them over any newer
-	// acknowledged write. Socket mutations retry the rewrite once and are
-	// refused until it works; reads are never blocked.
-	queueStuck *stuckControlQueue
+	// queueNoticeMu guards queueNotices, the queue files already reported to
+	// the log in this process.
+	queueNoticeMu sync.Mutex
+	queueNotices  map[string]bool
 	// shutdownFn, when non-nil, triggers the same graceful shutdown path
 	// as SIGTERM: cancel the main context so all goroutines drain, then
 	// the deferred flushRetentionEvents / cleanupControlSocket run. Set by
@@ -116,96 +163,26 @@ func (s *controlState) beginMutation() { s.serveGate.RLock() }
 // endMutation releases the mutation mark.
 func (s *controlState) endMutation() { s.serveGate.RUnlock() }
 
-// stuckControlQueue is a queue the merge could not finalize: the file a
-// refusal names, the refused ops the retry writes back into it, and the head of
-// the file the merge read (how many ops, and their hash) so the retry can tell
-// those apart from a command a client appended after the read. The ops this
-// merge already applied stay in the queue until that write lands.
-type stuckControlQueue struct {
-	queuePath string
-	rejected  []rejectedPendingOverride
-	// consumed is how many ops at the head of the queue the merge read, and
-	// consumedHash is those ops. The retry drops exactly them, so a command
-	// appended after the merge read survives the recovery write.
-	consumed     int
-	consumedHash [sha256.Size]byte
-}
+// controlQueueNotice reports a persistent queue problem. It is tlog in
+// production and a var so a test can count the lines.
+var controlQueueNotice = tlog
 
-// markQueueStuck records a queue the merge could not finalize. Every socket
-// mutation from then on retries the recovery rewrite before it changes
-// anything, because the queue still holds ops the merge applied and the next
-// start would replay them over the newer write. consumed is the whole queue
-// the merge read.
-func (s *controlState) markQueueStuck(queuePath string, rejected []rejectedPendingOverride, consumed []pendingOp) {
-	if len(rejected) == 0 {
+// noticeQueueProblemOnce reports one queue problem per file per process. The
+// same malformed or unprovable file is seen by every drain (each socket
+// mutation runs one), and a line per mutation would drown the log; the restart
+// is the unit an operator cares about.
+func (s *controlState) noticeQueueProblemOnce(path, format string, args ...any) {
+	s.queueNoticeMu.Lock()
+	if s.queueNotices == nil {
+		s.queueNotices = map[string]bool{}
+	}
+	if s.queueNotices[path] {
+		s.queueNoticeMu.Unlock()
 		return
 	}
-	s.queueStuckMu.Lock()
-	defer s.queueStuckMu.Unlock()
-	s.queueStuck = &stuckControlQueue{
-		queuePath:    queuePath,
-		rejected:     rejected,
-		consumed:     len(consumed),
-		consumedHash: pendingOpsHash(consumed),
-	}
-}
-
-// clearQueueStuck drops the mark once the queue no longer holds applied ops.
-func (s *controlState) clearQueueStuck() {
-	s.queueStuckMu.Lock()
-	defer s.queueStuckMu.Unlock()
-	s.queueStuck = nil
-}
-
-// resolveStuckQueue is the mutation class's gate on a queue the merge could
-// not finalize. It retries the recovery rewrite once, under the same
-// cross-process lock the merge and urnet-tools take, and clears the condition
-// when that works: the queue then holds the refused ops plus anything queued
-// after the merge read it, and none of the ops this process applied, so a
-// later write cannot be replayed over. A non-nil error names the queue file and
-// the state directory, and the caller must refuse its command without applying
-// or persisting anything. Reads never call this, so get, status and diag keep
-// answering while the queue is stuck.
-func (s *controlState) resolveStuckQueue() error {
-	s.queueStuckMu.Lock()
-	stuck := s.queueStuck
-	s.queueStuckMu.Unlock()
-	if stuck == nil {
-		return nil
-	}
-	err := rewriteStuckPendingOverrides(stuck)
-	if err != nil {
-		tlog("❌ [control] the queue %s in %s still cannot be saved, refusing the change: %s\n",
-			stuck.queuePath, filepath.Dir(stuck.queuePath), err)
-		return fmt.Errorf("the control queue %s in state directory %s holds overrides this process already applied and cannot be rewritten (%v); the change was refused and not applied. Fix the state directory and repeat the command",
-			stuck.queuePath, filepath.Dir(stuck.queuePath), err)
-	}
-	s.clearQueueStuck()
-	tlog("⚙️ [control] saved the refused overrides in %s and cleared the stuck queue\n", stuck.queuePath)
-	return nil
-}
-
-// rewriteStuckPendingOverrides performs the recovery write. It takes the
-// queue's cross-process lock and re-reads the file first, because a client
-// whose socket command got ENOENT can append to the queue after the merge read
-// it and writing the refused ops alone would drop that command. The write keeps
-// the refused ops and every op after the head the merge consumed, and drops
-// only that head, which the merge already applied. It is a var so a test can
-// prove the gate retries exactly once per mutation.
-var rewriteStuckPendingOverrides = func(stuck *stuckControlQueue) error {
-	release, err := acquirePendingOverridesLock(stuck.queuePath)
-	if err != nil {
-		return err
-	}
-	defer release()
-	kept, err := keptStuckQueueOps(stuck)
-	if err != nil {
-		return err
-	}
-	if appended := len(kept) - len(stuck.rejected); appended > 0 {
-		tlog("[control] kept %d override(s) queued in %s after the merge read it\n", appended, stuck.queuePath)
-	}
-	return writePendingOverridesFile(stuck.queuePath, kept)
+	s.queueNotices[path] = true
+	s.queueNoticeMu.Unlock()
+	controlQueueNotice(format, args...)
 }
 
 // lifetimeContext returns the run context for control commands. Callers that
@@ -387,12 +364,18 @@ func (s *controlState) replaceAll(values map[string]string) {
 }
 
 // replaceAllWithMeta swaps both values and meta under the write lock.
-// Used by the HotSwap path when a full v2 reload is available.
-func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta) {
+// Used by the HotSwap path when a full v2 reload is available. claims is the
+// reload's applied claim receipts: the envelope carries them, so the adopted
+// state must too, or a claimed file whose receipt proves it landed would look
+// unproven to the next merge and be replayed over a newer acknowledged value.
+func (s *controlState) replaceAllWithMeta(values map[string]string, meta map[string]configMeta, claims *controlAppliedClaims, superseded []supersededControlOp, supersededKeys []supersededKeyOp) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.values = values
 	s.meta = meta
+	s.appliedClaims = claims
+	s.superseded = superseded
+	s.supersededKeys = supersededKeys
 	// Preserve passthrough maps — loadControlState already loaded them
 	// from disk; resetting here would drop forward-compatible keys.
 }
@@ -428,11 +411,14 @@ func (s *controlState) snapshotV2() controlStateEnvelope {
 	for k, m := range s.passthroughMeta {
 		meta[k] = m
 	}
-	return controlStateEnvelope{
-		Version: 2,
-		Values:  vals,
-		Meta:    meta,
+	var claims *controlAppliedClaims
+	if s.appliedClaims != nil {
+		claims = &controlAppliedClaims{HighWater: s.appliedClaims.HighWater,
+			Receipts: append([]controlClaimReceipt(nil), s.appliedClaims.Receipts...)}
 	}
+	return controlStateEnvelope{Version: 2, Values: vals, Meta: meta, AppliedClaims: claims,
+		Superseded:     append([]supersededControlOp(nil), s.superseded...),
+		SupersededKeys: append([]supersededKeyOp(nil), s.supersededKeys...)}
 }
 
 // statusSnapshot returns every known setting with its value and metadata,
@@ -534,6 +520,9 @@ func loadControlState() (*controlState, error) {
 	// Try v2 envelope first (detected by "version" field).
 	var envelope controlStateEnvelope
 	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Version > 0 {
+		s.appliedClaims = envelope.AppliedClaims
+		s.superseded = envelope.Superseded
+		s.supersededKeys = envelope.SupersededKeys
 		for k, v := range envelope.Values {
 			if controlKeys[k] {
 				s.values[k] = v

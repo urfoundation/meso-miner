@@ -3,7 +3,6 @@ package urnettools
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 )
 
@@ -11,6 +10,9 @@ import (
 // overrides it refused at startup, beside pending_overrides.json. It is a
 // plain JSON array a person can read: op, key, value, reason, and when.
 const rejectedPendingOverridesFile = "pending_overrides.rejected.json"
+
+const maxRejectedFileBytes = 4 << 20
+const maxProviderStateReadBytes = 32 << 20
 
 // rejectedPendingOverrideEntry mirrors the provider's own record.
 type rejectedPendingOverrideEntry struct {
@@ -24,11 +26,16 @@ type rejectedPendingOverrideEntry struct {
 // readRejectedPendingOverrides reads the provider's record of queued overrides
 // it refused. It takes no lock and writes nothing: the provider replaces the
 // file with a rename, so a reader sees either the old or the new list.
-func readRejectedPendingOverrides(stateDir string) []rejectedPendingOverrideEntry {
-	if stateDir == "" {
+func readRejectedPendingOverrides(p Provider) []rejectedPendingOverrideEntry {
+	if p.StateDir == "" {
 		return nil
 	}
-	data, err := os.ReadFile(filepath.Join(stateDir, rejectedPendingOverridesFile))
+	h, err := openProviderStateDir(p)
+	if err != nil {
+		return nil
+	}
+	defer h.Close()
+	data, err := h.readFile(rejectedPendingOverridesFile, maxRejectedFileBytes)
 	if err != nil || len(data) == 0 {
 		return nil
 	}
@@ -43,7 +50,7 @@ func readRejectedPendingOverrides(stateDir string) []rejectedPendingOverrideEntr
 // queued override at startup. The operator queued it and was told the queue
 // accepted it, so the reason has to be visible without hunting for the file.
 func printRejectedOverridesWarning(p Provider) {
-	entries := readRejectedPendingOverrides(p.StateDir)
+	entries := readRejectedPendingOverrides(p)
 	if len(entries) == 0 {
 		return
 	}
@@ -52,17 +59,17 @@ func printRejectedOverridesWarning(p Provider) {
 		plural = ""
 	}
 	fmt.Printf("⚠ %d queued override%s rejected at startup; see %s\n",
-		len(entries), plural, filepath.Join(p.StateDir, rejectedPendingOverridesFile))
+		len(entries), plural, sanitizeTerminalText(filepath.Join(p.StateDir, rejectedPendingOverridesFile), 0))
 	const show = 3
 	for i, e := range entries {
 		if i == show {
 			fmt.Printf("  ... and %d more\n", len(entries)-show)
 			break
 		}
-		key := e.Key
+		key := sanitizeSummary(e.Key)
 		if key == "" {
 			key = "(no key)"
 		}
-		fmt.Printf("  %s %s: %s\n", e.Op, key, e.Reason)
+		fmt.Printf("  %s %s: %s\n", sanitizeSummary(e.Op), key, sanitizeSummary(e.Reason))
 	}
 }

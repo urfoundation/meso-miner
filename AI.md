@@ -140,6 +140,7 @@ The old hub dashboard no longer exists. For many machines, run `urnet-tools metr
 | `~/.urnetwork/provider.sock` | Control socket used by `urnet-tools` |
 | `~/.urnetwork/provider_state.json` | Saved runtime settings |
 | `~/.urnetwork/pending_overrides.json` | Changes queued while the provider is stopped |
+| `~/.urnetwork/pending_overrides.claimed.<seq>.<id>` | A queued batch the provider has claimed and not yet finished. Do not edit it |
 | `~/.config/systemd/user/urnetwork.service` | Provider systemd unit (user install) |
 | `~/.config/systemd/user/urnetwork.service.d/override.conf` | Environment overrides |
 | `/dev/shm/urnetwork.log` | RAM log when ramlogs is on |

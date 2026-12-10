@@ -689,8 +689,7 @@ func queryControlOverride(p Provider, canonicalKey string) (value string, source
 	}
 
 	// Check pending_overrides.json
-	pendingPath := filepath.Join(p.StateDir, "pending_overrides.json")
-	if data, err := os.ReadFile(pendingPath); err == nil {
+	if data, err := readProviderFile(p, "pending_overrides.json", maxStateFileBytes); err == nil {
 		var ops []pendingOp
 		if json.Unmarshal(data, &ops) == nil {
 			for i := len(ops) - 1; i >= 0; i-- {
@@ -709,7 +708,9 @@ func queryControlOverride(p Provider, canonicalKey string) (value string, source
 	// start will use even while no provider runs to answer for it. Read only,
 	// and no lock: the provider is the file's only writer and replaces it with
 	// a rename, so a reader sees the old or the new file, never a torn one.
-	if v, ok := readStoredControlValue(p.StateDir, canonicalKey); ok {
+	if v, ok, serr := readStoredControlValue(p, canonicalKey); serr != nil {
+		return "", "", false, serr
+	} else if ok {
 		return v, "stored", true, nil
 	}
 
