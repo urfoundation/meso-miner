@@ -4714,19 +4714,19 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 
 **Status**: ✅ Shipped, pending next tagged release.
 
-## Queued settings apply exactly once
+## Queued settings are kept, read twice and clearable
 
-**Purpose**: A restart, a hot swap or a kill must not apply a queued setting twice, lose it, or replay it over a newer socket command.
+**Purpose**: A setting changed while the provider is stopped must not be lost without a trace, or replayed over a newer command.
 
-**Files Modified**: `provider/pending_overrides.go`, `provider/control_claim_plan.go`, `provider/control_socket.go`, `provider/control_state.go`, `internal/urnettools/pending_overrides_rejected.go`, `internal/urnettools/provider_state_read.go`.
+**Files Modified**: `provider/pending_overrides.go`, `provider/control_socket.go`, `provider/control_state.go`, `internal/urnettools/pending_overrides_rejected.go`, `internal/urnettools/provider_state_read.go`, `internal/urnettools/restore_delegate.go`.
 
 **Changes**:
-- The provider renames the queue to a claimed file, applies it, saves the values with a receipt in `provider_state.json` and deletes the file. At most 8 claimed files stay live.
-- A socket `set`, `clear` or `proxy audit` applies the queued backlog first under the queue lock.
-- A refused value is archived in `pending_overrides.rejected.json`, and `urnet-tools status` warns about it. `urnet-tools unset` clears a key, and `get` reads a stored value while the provider is stopped.
-- The guarantee covers a process crash and does not cover a power loss.
+- A value that the startup merge refuses goes to `pending_overrides.rejected.json` with the reason and the time, and `urnet-tools status` warns about it. The newest 50 are kept.
+- The provider reads the queue again when its control socket starts to listen, also on a hot swap takeover, and holds `set`, `clear` and `proxy audit` until that read is done.
+- A provider that cannot rewrite the queue refuses `set`, `clear` and `proxy audit` until the rewrite works.
+- `urnet-tools unset` clears a key, and `get` reads a stored value while the provider is stopped.
 
-**How to Identify in New Upstream**: Search for `claimControlQueue` and `beginQueueDrain`.
+**How to Identify in New Upstream**: Search for `startControlSocketAndMergeQueue`, `resolveStuckQueue` and `recordRejectedPendingOverrides`.
 
 **Status**: ✅ Shipped, pending next tagged release.
 
