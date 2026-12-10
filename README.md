@@ -371,7 +371,7 @@ dashboard. See [Monitoring](docs/Monitoring.md).
 **Wiki:**
 
 - [Online GitHub Wiki](https://github.com/urfoundation/meso-miner/wiki)
-- [Installer Matrix CI](https://github.com/urfoundation/meso-miner/wiki/Installer-Matrix-CI)
+- [Installer Matrix CI](docs/Installer-Matrix-CI.md)
 
 ---
 

@@ -193,6 +193,8 @@ The provider holds the queue lock until the new value is saved. It then releases
 > Reads are deliberately silent. `urnet-tools status` polls `get` on every
 > invocation, so logging reads would bury the writes that matter.
 
+The provider applies an accepted live setting as soon as it reads it from the startup queue. It stores an accepted restart-only setting for the next start. If a live change fails, the provider logs the error and keeps the saved value for the next start.
+
 ### UDP coverage in top and status
 
 The UDP row counts online proxies in the up or degraded state. `ok` has a working relay with matching TCP exit. `no UDP` (`no-udp` in narrow `top` views) has no working relay. `mismatch` (`diff` in narrow `top` views) has a different UDP exit. `unknown` (`unk` in narrow `top` views) has a working relay and no known TCP exit. `unchecked` has no current result. The counts sum to online proxies.
@@ -1895,12 +1897,14 @@ Binding:     in effect now, epoch 12 to 20. 5 epochs left before renewal.
 Next:        Nothing to do. Re-sign before epoch 20.
 ```
 
-Without `--manifest` the command prints `Head tier:   no. This node has no fleet manifest.` and exits 0. The `Next:` line is the one action to take.
+Without `--manifest` the command prints `Head tier:   no. This node has no fleet manifest.` and exits 0. The `Next:` line gives the next action. A binding for an earlier or newer manifest generation or for a seat other than the registered one shows `Head tier:   no.` even if its first epoch is still ahead. If the chain holds a newer binding for this member of a registered fleet, `Next:` names the newer manifest generation and tells you to get the current manifest file and run the command again.
 
 | `Next:` line | Action |
 |---|---|
 | `This node is not a member of the fleet manifest.` | None for this node. |
 | `The fleet seat is not registered.` | Run `provider fleet register`. |
+| `The chain holds a binding for a newer manifest generation than this manifest file.` | Get the current manifest file and run the command again. |
+| `The binding names another fleet seat than the registered one.` | Publish a higher manifest generation with `provider fleet publish`, then run `provider fleet bind`. |
 | `The commitment on chain is not this manifest generation.` | Run `provider fleet publish`. |
 | `The binding was signed for an earlier manifest generation.` / `Not bound yet.` | Run `provider fleet bind`. |
 | `Nothing to do until epoch N.` | Wait. The binding starts at epoch N. |
@@ -1910,8 +1914,11 @@ Without `--manifest` the command prints `Head tier:   no. This node has no fleet
 | Error | Action |
 |---|---|
 | `head-status: the manifest could not be read: <error>` | Check the `--manifest` path. |
-| `head-status: <reason>. Run `provider auth` first, or pass --client_id=<hex>.` | Sign in, or pass the client id. |
+| `head-status: <reason>. Run `provider auth` first, or pass --client_id=<hex>.` | Sign in or pass the client ID. |
+| `head-status: <VAR> holds no usable endpoint.` | Set the variable to a comma-separated endpoint list or unset it to use the public list. |
 | `head-status could not read the chain: <error>` | Check the endpoints and the runtime authority flags, then run it again. |
+
+If you omit an endpoint flag, `provider head-status` reports `<VAR> holds no usable endpoint` when the corresponding variable contains only spaces. It uses the public list when that variable is unset or empty.
 
 ### `provider claim` before the epoch is final
 
@@ -1924,7 +1931,7 @@ claim: the platform refused: <message>
 
 Wait until the date and run `provider claim` again. The block number is exact and the date is an estimate at 12 seconds a block. The date line is left out when the current block cannot be read. When no epoch has finished, the command prints `No epoch has finished yet, so there is nothing to claim.`
 
-`sn-status` prints `Claimable From:  about <date> UTC` under `Subnet Epoch` when it can read the current block. The `Coldkey source:` line says where the shown coldkey comes from. It names the wallet consent that covers the current epoch, or else the newest consent, and says if it is in effect. `login-proof, not paid` means no consent exists. Run `provider wallet sign` in that case.
+`sn-status` prints `Claimable From:  about <date> UTC` under `Subnet Epoch` when it can read the current block and the estimated date is still ahead. `provider sn-status` keeps the coldkey from the last claim when the wallet consent window does not cover the epoch. The `Coldkey source:` line says where the shown coldkey comes from. The Go tool can name the newest consent even when it is outside its epoch window. `login-proof, not paid` means no consent exists. Run `provider wallet sign` in that case.
 
 ---
 
