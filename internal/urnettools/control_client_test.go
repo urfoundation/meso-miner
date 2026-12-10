@@ -31,6 +31,13 @@ func (s *mockControlServer) value(key string) (string, bool) {
 	return v, ok
 }
 
+// setValue seeds a value under the lock the connection handlers take.
+func (s *mockControlServer) setValue(key, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.values[key] = value
+}
+
 func startMockControlServer(t *testing.T, sockPath string) *mockControlServer {
 	t.Helper()
 	l, err := net.Listen("unix", sockPath)
