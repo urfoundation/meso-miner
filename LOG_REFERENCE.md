@@ -118,8 +118,8 @@ operator most needs the log to explain why their setting did not take:
 ```
 ❌ [control] set profile=nope rejected: unknown profile
 ❌ [control] set gogc=50 failed to persist, rolled back: no space left on device
-❌ [control] set colour=blue rejected: unknown control key
-❌ [control] set gogc=50 refused: the control queue <file> in state directory <dir> cannot be read safely: ...
+❌ [control] set colour=blue rejected: unknown control key "colour"
+❌ [control] set gogc=50 refused: the control queue <file> in state directory <dir> holds overrides this process already applied and cannot be rewritten (<error>); the change was refused and not applied. Fix the state directory and repeat the command
 ❌ [control] clear gogc refused: ...
 ❌ [control] audit on refused: ...
 ⚠️ [control] set gomemlimit=2GiB (was 1GiB) persisted but live apply failed, takes effect on restart: ...
@@ -131,7 +131,7 @@ operator most needs the log to explain why their setting did not take:
 | `set <key>=<value> (was <old>)` | Applied and persisted. `unset` as the old value means the key had no prior setting. |
 | `cleared <key> (was <old>)` | Key removed, default restored. |
 | `rejected` | Validation refused the value, or the key is unknown. Nothing changed. For an unknown key, check the spelling and that the tool and the provider are the same version. |
-| `set` / `clear` / `audit` `refused: <reason>` | The provider could not apply the queued changes ahead of this command, so it did not apply the command either. Check the permissions of the state directory and the process's open files, then send the command again. |
+| `set` / `clear` / `audit` `refused: <reason>` | The provider could not rewrite an old queue file, so it did not apply this command. See `still cannot be saved` below. Fix the permissions or the disk space of the state directory, then send the command again. |
 | `failed to persist, rolled back` | The write failed and the in-memory value was reverted, so the log and the daemon agree. |
 | `persisted but live apply failed` | Stored, but the running process could not adopt it. It takes effect on the next restart. |
 
@@ -150,6 +150,13 @@ Queued changes, made while no provider was listening, log at the next start:
 | `applied <n> queued override(s) from pending_overrides.json: <list>` | The start took these settings from the queue. Each key is named. |
 | `rejected queued override (key=<k> op=<set\|clear>)` | The provider refused that entry. The value, the reason and the time are also appended to `pending_overrides.rejected.json`, and `urnet-tools status` shows a warning row for it. The reason is cut at 200 bytes on a character boundary. |
 | `failed to acquire pending_overrides.json lock, skipping merge` | The provider could not take the client's lock, normally a permission problem on the state dir. The queue is left for the next start. |
+| `failed to create <dir> dir, skipping merge` | The state directory could not be created, so no queued setting was applied. Check the permissions of the home directory. |
+| `failed to read pending_overrides.json, leaving it in place` | The queue exists and could not be read. It is left for the next start. Check its permissions. |
+| `pending_overrides.json is malformed, leaving it in place for inspection` | The file is not a valid list of settings, so nothing in it was applied. Fix or delete it, then send the settings again. |
+| `applied <n> pending override(s) in memory but failed to persist` | The settings are active now and could not be saved. The queue stays and the next start tries again. Check the disk space of the state directory. |
+| `applied pending overrides but failed to remove pending_overrides.json` | The settings are saved and the queue file is still there. The next start applies it again, which can replace a newer setting. Delete the file. |
+| `could not keep the refused overrides in pending_overrides.json either` | Neither the refusal archive nor the queue could be written. The queue is left as it was, and later changes are refused until it can be rewritten. Check the state directory. |
+| `failed to encode` / `failed to write` / `failed to replace pending_overrides.rejected.json` | A refused setting could not be archived, so it stays in the queue. Check the disk space and permissions of the state directory. |
 | `control socket listening <duration> after the queue merge` | The whole startup span, not just the gap after the merge: the clock starts just before the startup merge and stops once the socket is bound and the second queue read and its live effects have run, so the number includes the startup merge and the second read. An op written to the queue before that second read is applied there the way the socket itself would: a live key (the tuning knobs, `/metrics`, the extender carriers and the rest of the live set) takes effect then, and a restart-only key is stored for the next start. The tool only queues while discovery sees no running provider, and a change sent while discovery sees the provider running but before its socket answers is refused with an error, not queued. When discovery reports the provider stopped and the socket dial fails, the tool queues the change, and the second read applies it only if that write lands before the read. The tool can pause before it takes the queue lock, so the provider can finish the second read first; the change then stays queued until a later start, and the tool does not try the socket again after it queues. |
 | `queued <set\|clear> <key>: live apply failed, takes effect on restart` | The re-read at listen time stored the setting, but the running process could not adopt its live part. The value is persisted, so the next restart applies it. |
 | `carrier live apply failed` | The extender role could not be replaced after the setting changed. The stored value still applies on the next start. |
@@ -157,6 +164,7 @@ Queued changes, made while no provider was listening, log at the next start:
 | `not appending to pending_overrides.rejected.json: the archive cannot be read` | The archive could not be read, so it was left untouched rather than overwritten, and the refused ops stay in the queue for the next start. |
 | `the queue <file> in <state dir> still cannot be saved, refusing the change` | The merge could not save the override queue at all, so `set`, `clear` and the `proxy audit` switch are refused, naming the queue file and the state directory, until the recovery rewrite works. That rewrite re-reads the queue under its lock and keeps the refused ops plus any command queued after the merge read it, and drops the ops that merge already applied, so a later start cannot replay them over the newer value. Reads keep answering and the provider keeps serving. |
 | `kept <n> override(s) queued in <file> after the merge read it` | The recovery rewrite found commands a client queued after the merge read the file. They stay in the queue with the refused ops instead of the file being replaced by the refused ops alone. |
+| `saved the refused overrides in <file> and cleared the stuck queue` | The rewrite worked, so `set`, `clear` and `proxy audit` are accepted again. No action is needed. |
 | `🔒 rejected connection` | A peer that does not own this provider tried to use the control socket. |
 
 > [!NOTE]
@@ -217,6 +225,7 @@ The former `[eco]` memory monitor lines are retired. Their host available RAM si
 | `[thrash] detected but NOT restarting: <reason>` | The swap-thrash watchdog sees the box thrashing and declined to restart the provider, and says why. It logs once per reason code until the reason changes. `self-heal is off` means no automatic restart runs and the operator must act. `a hot-swap is draining` waits for the hot-swap. `no-supervisor` means nothing is known to restart a self-exit (no systemd, and not a container), so it did not exit. `state directory holding thrash_cap.json is not writable` or `timed out probing the state directory` (`persist-failed`) means the anti-loop record could not be proven durable within the timeout, so it did not exit. See [Swap-thrash watchdog](docs/Configuration.md#swap-thrash-watchdog). |
 | `[oomcap] shadow` / `applied` | The OOM-aware start cap. When a process in this provider's own cgroup subtree was OOM-killed since the previous start (same boot, higher `oom_kill` counter in the parent cgroup's `memory.events`, which is hierarchical and, unlike the service's own cgroup, survives a restart; a reboot is never blamed, and another workload's kill elsewhere on the host is not counted). The counter covers the PARENT cgroup's subtree, which for a system unit is `/system.slice` and therefore includes other services and, with the systemd Docker driver, other containers on the same box; a kill in a sibling container can be counted here. Where no cgroup v2 `memory.events` can be read (cgroup v1, no cgroup), the host-wide `/proc/vmstat` counter is used instead, as before, so any workload's kill can count there, the next start runs 80% of the peak running proxies, never below max(50, desired/4), at most 3 reductions per 24h. The cap relaxes 10% for each clean 24h window since the last change, evaluated at START, so a long-running process keeps its cap until the next restart; a marker not seen running in the last 72h is never blamed (a heartbeat refreshes hourly while the process is up, so a long-running provider stays blamable; the counter may belong to other workloads once the process has actually been gone that long). `shadow` (default) only logs what it would do. **A Docker restart resets the counter**: with a private cgroup namespace the container gets a new subtree, so the first start after a container recreation sees a lower counter and never claims a kill. |
 | `[oomcap] cleared the automatic start cap` | The kill switch went off (or a start found it off), so the standing automatic cap is forgotten, not merely left unenforced. Without this, a cap set days earlier was still on disk and bound again the moment the switch went back on. The reduction history is kept. |
+| `[oomcap] warn: could not clear the automatic cap N` | The saved cap could not be removed. It is not enforced while the mode is off. Check the permissions of the state directory. |
 | `[oomcap] mode on: enforcing cap N, this sheds about M of R running proxies` | A live `urnet-tools set oom-cap on` says what it will cost: the cap now in force and how many running proxies the next reload would drop. A mode switch that silently sheds a third of the pool reads as a mystery a day later. |
 | `[proxy][resources] effective RAM ceiling` | Once at startup: the RAM ceiling the provider tunes itself against (tier selection, soft memory limit, GC governor, headroom threshold, hot-swap gate) and which limit set it: the tightest cgroup `memory.max` or `memory.high` on the unit or an ancestor slice, a cgroup v1 limit, or the host's total RAM when nothing limits it. `memory.high` is a soft throttle below `memory.max`, so a unit that sets both reads the lower number. If a box tunes smaller than expected after an upgrade, this line says why. |
 | `[proxy][resources] warning` | At startup the limits this process runs under are short for the pool. Two separate checks, because the two numbers answer different questions. **Heap:** the finite `GOMEMLIMIT` is compared against the Go heap the pool needs (100 MiB plus about 0.65 MiB per proxy, sampled from running nodes after days of uptime; the average client share is already in that figure). This is logged after the tier and profile limits are applied, so it reports the limit actually in force, not one the tier code was about to replace. **Box:** the whole-process footprint (100 MiB plus about 0.9 MiB per proxy, RSS plus swap) is compared against the RAM the box gives the provider, minus a reserve of the larger of 300 MiB and 10% for the OS and other tenants. The two checks are separate on purpose: a pool can sit comfortably under its heap limit while already thrashing physical RAM. The footprint estimate includes swap while a cgroup `memory.max` does not, so a cgroup-capped box is the least validated case. The provider never changes these limits; it says what to change. |
@@ -278,15 +287,13 @@ The provider failed to authenticate a transport connection to the URnetwork plat
 
 ## 🛰️ Proxy UDP Relay Check (`[proxy][udp]`)
 
-Before a proxy is allowed to carry H3 or its identity's client UDP (DNS, STUN, QUIC, games), the provider checks that UDP actually relays through it and that it exits where TCP does. The check runs the first time either one is needed. One line is printed **per change of answer for an identity**, so a fleet of proxies produces one line each rather than one per attempt.
+The provider checks whether a proxy relays UDP and whether its UDP and TCP exits match. Each proxy slot runs the check when it starts, spread over a few seconds. The direct slot has no proxy, so it has no such check. The check result prints **once per change of answer for an identity**, so a fleet of proxies produces one line each.
 
 ```
 [proxy][udp] proxy[12] (198.51.100.7:1080) udp relay ok, exit 198.51.100.7 matches tcp; h3 and client udp allowed
 [proxy][udp] proxy[12] (198.51.100.7:1080) udp exits from 203.0.113.9 but tcp from 198.51.100.7; h3 and client udp not used for this proxy
 [proxy][udp] proxy[12] (198.51.100.7:1080) no udp relay (socks5: udp not supported); h3 and client udp not used for this proxy, tcp only
 [proxy][udp] proxy[12] (198.51.100.7:1080) client udp refused: no-relay (40 since the last line for this proxy)
-- **A proxy slot carries UDP.** `[proxy][udp] proxy[12] (198.51.100.7:1080) udp goes through the proxy (SOCKS5 UDP ASSOCIATE)` prints when a passing check lets the slot carry its exit's UDP through the proxy.
-- **A proxy slot is TCP only.** `[proxy][udp] proxy[12] (198.51.100.7:1080) tcp only, no udp: <cause> (the proxy is checked again in 10s)` prints when a failed check or a dropped association opens the circuit, with the cause and when the slot asks again. The slot carries flows optimistically until its first check answers, up to a small cap of unproven flows, and closes every association of the slot when the circuit opens. Each failed check takes one step of the ladder, so the wait in this line is the wait until the next probe. A slot that carries UDP checks its proxy again after about 30 minutes (jittered), and the line prints again if that check fails. The ladder goes back to 10 seconds only after the slot has carried UDP for 10 minutes. There is no permanent refusal: a refusal that names the command is asked again after about 30 minutes, doubling to three hours.
 [proxy][udp] proxy[12] (198.51.100.7:1080) udp relay works (exit 198.51.100.7) but the tcp exit could not be learned (timeout); h3 and client udp allowed, checking again soon
 ```
 
@@ -296,9 +303,23 @@ Before a proxy is allowed to carry H3 or its identity's client UDP (DNS, STUN, Q
 | `udp exits from X but tcp from Y; h3 and client udp not used for this proxy` | UDP relays, but to a different exit than TCP. H3 and client UDP are withheld: the two protocols would present different addresses, so the identity would appear to change address. |
 | `no udp relay (<reason>); h3 and client udp not used for this proxy, tcp only` | UDP does not relay at all, usually a SOCKS or upstream that does not support it. The proxy still serves TCP, on the TCP transports only. Its clients' UDP is refused. |
 | `udp relay works (exit X) but the tcp exit could not be learned (<error>); h3 and client udp allowed, checking again soon` | The UDP side is fine and TCP could not be measured at that moment, so H3 and client UDP are allowed provisionally and the check repeats. Not a refusal. |
-| `client udp refused: <reason> (N since the last line for this proxy)` | A client UDP flow on this identity was refused: `no-relay` or `exit-mismatch` from the check above, `association failed` when the proxy would not open a UDP association for that flow in 15 seconds, or `ipv6 destination`. Printed at most once every 10 minutes per proxy and reason; N counts the refusals since the previous line. A refused flow is never sent from the host's own address instead. |
+| `client udp refused: <reason> (N since the last line for this proxy)` | A client UDP flow on this identity was refused: `no-relay` or `exit-mismatch` from the check above, `association failed` when a UDP association of the slot could not be set up or dropped, or `ipv6 destination`. Printed at most once every 10 minutes per proxy and reason. N counts the refusals since the previous line. A refused flow is never sent from the host's own address instead. |
 
-None of these is an error, and none stops the proxy serving. Proxies are never rejected or graded down for lacking UDP. Only client UDP and QUIC flows are refused through a proxy proven not to relay. Background sweeps also check online proxies. A check that runs over 20 seconds counts as unknown and the relay attempt is allowed. The probe state file is written in the background at most every 2 seconds. Shutdown can request an immediate flush. To carry its clients' UDP, a proxy must support SOCKS5 UDP ASSOCIATE and exit UDP from the same address as TCP. Client UDP to IPv6 destinations is not relayed (the check only proves IPv4), so clients get a fast unreachable and fall back to IPv4. Proxied identities close a UDP flow after 120 seconds with no traffic in one direction, since each flow holds a connection on the proxy. A proxy that flips between lines is one whose UDP path is intermittent, and the last line is the common one on a slow or filtered network.
+None of these is an error, and none stops the proxy serving. Proxies are never rejected or graded down for lacking UDP. A refused UDP flow never falls back to the host address. Background sweeps also check online proxies. The probe state file is written in the background at most every 2 seconds, and shutdown can request an immediate flush. To carry its clients' UDP, a proxy must support SOCKS5 UDP ASSOCIATE and exit UDP from the same address as TCP. Client UDP to an IPv6 destination is relayed only through a proxy that was measured to carry IPv6 over UDP, and only while `proxy_udp_ipv6` is on (the default). Proxied identities close a UDP flow after 120 seconds with no traffic in one direction, since each flow holds a connection on the proxy. A proxy that flips between lines has an intermittent UDP path.
+
+### What a proxy slot carries
+
+```
+[proxy][udp] proxy[12] (198.51.100.7:1080) udp goes through the proxy (SOCKS5 UDP ASSOCIATE)
+[proxy][udp] proxy[12] (198.51.100.7:1080) tcp only, no udp: <cause> (the proxy is checked again in 10s)
+```
+
+| Line | Meaning | Action |
+|---|---|---|
+| `udp goes through the proxy (SOCKS5 UDP ASSOCIATE)` | A check passed, so the slot carries UDP through the proxy. | None. |
+| `tcp only, no udp: <cause> (the proxy is checked again in <wait>)` | A check failed, or a UDP association failed or dropped. The slot closed its associations and carries TCP only until a later check passes. `<cause>` is a SOCKS5 reply or a short failure class. It never holds the proxy password. | None for a short outage. If one proxy repeats this line for hours, ask the proxy seller whether it supports SOCKS5 UDP ASSOCIATE. |
+
+Before the first check answers, a slot carries UDP on trust, with at most 4 unproven flows and 3 seconds to set each one up. Further flows are refused at once. The wait after a failure starts at 10 seconds and doubles to 30 minutes. A proxy that refuses the UDP command or its address type starts at 30 minutes and doubles to 3 hours. Each wait varies by up to 10 percent. A slot that carries UDP checks its proxy again about every 30 minutes. The wait goes back to the short end only after the slot has carried UDP for 10 minutes.
 
 ---
 
@@ -971,6 +992,7 @@ A provider that stops or hands over in a hot swap saves the lifetime totals firs
 [metrics] proxy workers did not stop within 2s before final bandwidth sample
 [metrics] skipped final bandwidth sample: store is busy
 [metrics] lifetime store did not flush within 5s before exit
+[hotswap] provider workers did not stop within 5s, final lifetime sample may miss traffic
 ```
 
 Each line means the saved totals can be a few seconds short. No action is needed unless it prints at every stop. In that case, check the disk.
@@ -1517,10 +1539,11 @@ The widths of this rule are a temporary choice while the long term design is und
 | `provider-local` | A remote client's traffic in the provider role (outside `Network` mode) targeted the provider host's own public IPv4 interface address (and the whole interface subnet when it is `/28` or narrower), the `/56` around a public IPv6 interface address (a wider IPv6 interface prefix as reported, down to `/48`), an observed public address or a service anycast address. The packet is dropped and the consumer is not reported for abuse. |
 | `provider-local-unknown` | Retained for compatibility and no longer produced. Before the first interface-address read only the observed and anycast addresses are refused. |
 
-The rule logs two lines when the platform refuses the interface-address read, and again when it recovers. Neither names an address, and the warning appears once per unread period:
+The rule logs a line when the interface-address read fails and another when it recovers. A later failed read keeps the last good list and says so. No line names a local address, and the warning appears once per unread period:
 
 ```text
 [security]provider local addresses unreadable, public destinations are allowed until a read succeeds: <error>
+[security]provider local addresses unreadable, keeping the last read: <error>
 [security]provider local addresses readable again, the provider local rule is enforced
 ```
 
@@ -1879,7 +1902,7 @@ claim: the platform refused: <message>
 
 Wait until the date and run `provider claim` again. The block number is exact and the date is an estimate at 12 seconds a block. The date line is left out when the current block cannot be read. When no epoch has finished, the command prints `No epoch has finished yet, so there is nothing to claim.`
 
-`sn-status` prints `Claimable From:  about <date> UTC` under `Subnet Epoch` when it can read the current block.
+`sn-status` prints `Claimable From:  about <date> UTC` under `Subnet Epoch` when it can read the current block. The `Coldkey source:` line says where the shown coldkey comes from. It names the wallet consent that covers the current epoch, or else the newest consent, and says if it is in effect. `login-proof, not paid` means no consent exists. Run `provider wallet sign` in that case.
 
 ---
 
