@@ -26,6 +26,8 @@ Start with the symptom you see. Each entry says how to confirm the problem, how 
 | Lifetime totals or unique client counts look wrong | [Lifetime totals and unique client counts](#lifetime-totals-and-unique-client-counts) |
 | `urnet-tools set` succeeds but nothing changes | [Confirming a settings change](#confirming-a-settings-change) |
 | `status` shows a PID but no control socket | [Confirming a settings change](#confirming-a-settings-change) |
+| `status` warns that queued overrides were rejected | [Confirming a settings change](#confirming-a-settings-change) |
+| `[proxy][udp] ... tcp only, no udp` | [Proxies](#proxies) |
 | `urnet-tools providers` lists the same provider twice | [Duplicate providers in the list](#duplicate-providers-in-the-list) |
 | High memory, OOM kills, swap, a pegged CPU | [Memory, CPU and disk](#memory-cpu-and-disk) |
 | `No space left on device` | [Memory, CPU and disk](#disk-space) |
@@ -232,6 +234,7 @@ Check the self-heal state with `urnet-tools self-heal status`.
 | Proxies are marked `NEVER UP` or `DROPPED` | `urnet-tools proxy health` (read only) | Fix or replace the failing proxies. To drop them, run `urnet-tools proxy remove-dead`. |
 | No traffic flows | `urnet-tools proxy traffic` (read only) | See the [proxy problems table](https://github.com/urfoundation/meso-miner/blob/main/docs/guides/advanced.md#-troubleshooting) and the [log reference](https://github.com/urfoundation/meso-miner/blob/main/LOG_REFERENCE.md) for `[proxy]` lines. |
 | `proxy refresh` exits with 52 | The provider has run for less than 8 hours. | Wait, or run `urnet-tools proxy refresh --force`. |
+| `[proxy][udp] ... tcp only, no udp` | The line names the cause and when the proxy is checked again. | The proxy still serves TCP. If one proxy repeats the line for hours, ask the proxy seller for SOCKS5 UDP ASSOCIATE support, or replace it. |
 
 > [!WARNING]
 > `urnet-tools proxy remove-dead` removes proxies from your proxy source file and reloads the list. It asks before it removes each group. `urnet-tools proxy refresh --force` reloads the proxy list before the warmup is over.
@@ -316,6 +319,9 @@ urnet-tools logs | grep -E '\[control\]|\[identity\]'
 | `⚙️ [control] applied N queued override(s) ... : <keys>` | The provider was stopped when you ran the command. The change was queued and applied when it started. |
 | `⚠️ [control] ... persisted but live apply failed ...` | Saved, and it takes effect on the next restart. The live part failed. |
 | `❌ [control] set <key>=<v> rejected: ...` | Not applied. The message says why. |
+| `❌ [control] set <key>=<v> refused: ...` (also `clear` and `audit`) | Not applied, because the provider could not rewrite an old queue file. Check the permissions and disk space of the state directory, then run the command again. |
+| `[control] rejected queued override (...)` | A command queued while the provider was stopped was not accepted. It is saved in `pending_overrides.rejected.json` with the reason, and `urnet-tools status` shows a warning. Fix the value and set it again. |
+| `[control] pending_overrides.json is malformed, leaving it in place for inspection` | Nothing in the queued file was applied. Fix or delete the file, then set the values again. |
 | `🏷️ [identity] dashboard label changed: ... -> ...` | A `rename` or `show-ip` change reached the platform. |
 
 **No `[control]` line at all** means the provider never got the request. Check that it runs and that its control socket is up. The socket is the sign of life. A PID alone is not enough.
@@ -342,7 +348,7 @@ To restore a lower lifetime store from a backup, stop every provider process fir
 
 To clear the totals, press `m` in `urnet-tools top`, select a reset row, press `Enter`, then press uppercase `R`. A reset is recorded in the audit log.
 
-An older build from the main branch kept a record of each client in `~/.urnetwork/client_identities.json`. This build removes that file at startup, or later if an older process writes it again, and logs `[clients] removed client_identities.json`. See [urnet-tools](https://github.com/urfoundation/meso-miner/wiki/urnet-tools-Go#lifetime-totals-and-unique-clients) for the dashboard rows.
+An older build from the main branch kept a record of each client in `~/.urnetwork/client_identities.json`. This build removes that file at startup, or later if an older process writes it again, and logs `[clients] removed client_identities.json`. See [urnet-tools](https://github.com/urfoundation/meso-miner/wiki/urnet-tools-go#lifetime-totals-and-unique-clients) for the dashboard rows.
 
 ---
 
@@ -399,6 +405,7 @@ These come from `provider claim`, `provider wallet set` and `provide --wallet`. 
 | `claim: the platform refused: <message>` | The platform answered with an error, for example `No claimable epoch.`. The command exits 1. |
 | `<source> does not name a client (is it the network token?) ...` | This is the network token. Claim needs a client token. |
 | `<source> has expired; let the provider renew it or pass a fresher --provider-jwt` | Start the provider so it renews the identity, or pass a newer token file. |
+| `claim for epoch N is not open yet.` | The epoch is not final. The lines below it give the finalize block and an estimated date. Run the command again after that date. |
 | `No claimable epoch.` | There is nothing to claim for that epoch with that client. Try another identity that served traffic, or another `--epoch`. |
 | `subnet wallet not set: provider wallet set sends the unsigned network wallet request ...` | The unsigned request is refused by default, because the platform is moving to a signed wallet consent. Sign the consent with `provider wallet sign <coldkey>` on your own computer, then check it with `provider wallet status`. A plain "connect wallet" in the app or on the website is only a login proof and is not paid. The unsigned `--legacy-network-wallet` request is not paid either. `provide --wallet` prints this message and keeps providing. |
 
