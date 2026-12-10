@@ -363,7 +363,7 @@ Window clients enable required post-quantum encryption when `PerformanceProfile.
 
 ## Provider-local security rule
 
-The provider role enforces a provider-local guard on egress traffic from remote clients, including NAT upstream dials and extender forward dials. The rule is deliberately narrower than upstream: it refuses the host's own addresses and their own small subnet, and nothing wider.
+The provider role enforces a provider-local guard on egress traffic from remote clients, including NAT upstream dials and extender forward dials. The rule is narrow on purpose. It refuses only the destinations listed below.
 
 - **`provider-local`:** Drops destinations that are this host's own public IPv4 interface addresses (each address alone, plus its interface subnet when that subnet is `/28` or narrower), the `/56` around each public IPv6 interface address (never narrower than its `/64`, and a wider interface prefix is kept as reported down to `/48`), platform-observed public addresses (IPv4 exact, IPv6 at the configured width, default `/56`; includes `URNETWORK_PUBLIC_IP` and the auto-detected public IPv4 and IPv6), or service anycast addresses (`192.0.0.9`, `192.0.0.10`, `2001:1::1`, `2001:1::2`, `2001:1::3`). A refusal drops the packet and does not report the consumer for abuse.
 - **Before the first read:** Until the provider completes its first interface-address read, only the observed and anycast addresses are refused; every other public destination is allowed. The provider logs one warning while the read is refused and one line when it succeeds.
