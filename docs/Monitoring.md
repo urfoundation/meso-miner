@@ -398,6 +398,13 @@ An extender host exports one series per carrier (`tcp-443`, `udp-443`, `udp-4053
 | `urnet_extender_carrier_refused_total` | counter | `carrier`, `stage` | Refusals by carrier and the stage that refused them |
 | `urnet_extender_carrier_bytes_total` | counter | `carrier`, `direction`, `family` | Bytes this extender relayed by carrier, direction and family (`v4`, `v6`). `direction="ingress"` is from clients and `egress` is to clients. These are relayed bytes, not earnings: the network credits contracts |
 | `urnet_extender_carrier_connections` | gauge | `carrier`, `family` | Connections this extender is relaying now by carrier and family (`v4`, `v6`) |
-| `urnet_extender_dns53_state` | gauge | `state` | 1 for the current state of dns port 53 (`bound`, `address_already_in_use`, `permission_denied`, `unknown`, `disabled`, `pending`, `not_requested`) |
-| `urnet_gossip_dial_attempts_total` | counter | - | Outgoing gossip peering calls since the extender role started |
-| `urnet_gossip_dial_failures_total` | counter | `class` | Failed outgoing gossip peering calls by error class (`timeout`, `refused`, `canceled`, `backoff`, `no_addrs`, `gated`, `other`) since the extender role started |
+| `urnet_extender_dns53_state` | gauge | `state` | DNS port 53 state: bound, disabled, address_in_use, permission_denied, unknown, not_requested, pending |
+| `urnet_gossip_dial_attempts_total` | counter | `mesh` | Extender gossip peering dial attempts |
+| `urnet_gossip_dial_failures_total` | counter | `class` | Failed outgoing gossip peering calls by error class (`timeout`, `refused`, `canceled`, `backoff`, `no_addrs`, `gated`, `other`) |
+| `urnet_proxy_udp_proxies` | gauge | `state` | Online proxies by UDP relay coverage state: ok, no-relay, exit-mismatch, unknown |
+
+`urnet_client_limit_closes_total` counts platform connection closes caused by the client limit, including closes for superseded declarations.
+
+`urnet_client_limit_held_clients` counts live clients with an active hold. `urnet_client_limit_hold_remaining_seconds` is the longest remaining live hold, or zero when none are active. Persisted holds for clients that are not currently registered are excluded.
+
+`urnet_proxy_udp_circuit{state}` counts live proxy slots whose UDP circuit is `ok`, `failed`, or `unchecked`. It does not include the direct slot.
