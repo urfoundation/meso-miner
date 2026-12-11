@@ -88,7 +88,7 @@ func TestFetchLatestReleaseUsesMesoRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fetchLatestRelease: %v", err)
 	}
-	wantURL := mesoAPIPrefix + "/releases?per_page=100&page=1"
+	wantURL := mesoAPIPrefix + "/releases?per_page=10&page=1"
 	if len(rt.urls) != 1 || rt.urls[0] != wantURL {
 		t.Errorf("requested %v, want [%s]", rt.urls, wantURL)
 	}
