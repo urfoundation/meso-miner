@@ -212,8 +212,10 @@ truth.
 
 > [!TIP]
 > `urnet-tools status` reports whether the socket is actually bound. A running
-> PID with no reachable socket is a startup failure or a same-user collision,
-> not a healthy provider.
+> PID with no reachable socket is a provider that is still binding, a socket
+> that the provider binds again within about 30 seconds, or a second provider
+> of the same user. The provider log names the cause (see the control socket
+> bind lines in the [log reference](https://github.com/urfoundation/meso-miner/blob/main/LOG_REFERENCE.md)).
 
 ## 🎛️ Profile Selection
 

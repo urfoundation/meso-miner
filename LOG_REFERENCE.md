@@ -195,6 +195,26 @@ The provider holds the queue lock until the new value is saved. It then releases
 
 The provider applies an accepted live setting as soon as it reads it from the startup queue. It stores an accepted restart-only setting for the next start. If a live change fails, the provider logs the error and keeps the saved value for the next start.
 
+### Control socket bind and retry
+
+The provider binds `~/.urnetwork/provider.sock` at start. When another process still holds the socket, the provider keeps trying and logs the failure. It also checks its own bound socket every 30 seconds and binds it again when the socket stops answering. These lines show each step:
+
+```
+⚠️ [control] control socket <path> already has a live listener (live listener); is another provider instance running?; urnet-tools cannot reach this provider yet, trying again every 1s
+⚠️ [control] failed to bind the control socket, trying again every 1s: control socket chmod: <error>
+⚠️ [control] socket <path> does not answer, binding it again
+[control] control socket bound after 3 failed attempts
+```
+
+| Line | Meaning |
+|---|---|
+| `control socket <path> already has a live listener (live listener); is another provider instance running?; urnet-tools cannot reach this provider yet, trying again every 1s` | Logged at the first failed bind while another process holds the socket, then about once a minute while it still does. The old provider is usually still shutting down after a restart. The new provider keeps running and binds the socket when the old one exits. Wait a minute. If the line stays after the old process should be gone, run `urnet-tools providers --all` as root to look for a second provider of the same user. |
+| `failed to bind the control socket, trying again every 1s: <error>` | Logged at the first failed bind for a reason other than a live holder, then about once a minute. The error names the step that failed: `control socket listen`, `control socket chmod`, `control socket ACL`, or the raw error from removing a stale socket file. The provider keeps trying. Check the owner and permissions of the state directory and the disk space. |
+| `socket <path> does not answer, binding it again` | Logged each time the 30 second check finds the bound socket silent or its file gone. A bind that then fails logs its own line. If this line repeats, another process keeps removing or replacing `provider.sock`. |
+| `control socket bound after <n> failed attempts` | Logged when a bind succeeds after one or more failed attempts. `<n>` counts the failed attempts since the last success. The socket is up. No action is needed. |
+
+After a bind that happens later, the provider applies the queued changes again, the same as at start. An `applied <n> queued override(s) from <claimed file>` line appears at that point when there are changes to apply. The `control socket listening <duration> after the queue merge` line does not appear after a later bind, because it times only the startup bind.
+
 ### UDP coverage in top and status
 
 The UDP row counts online proxies in the up or degraded state. `ok` has a working relay with matching TCP exit. `no UDP` (`no-udp` in narrow `top` views) has no working relay. `mismatch` (`diff` in narrow `top` views) has a different UDP exit. `unknown` (`unk` in narrow `top` views) has a working relay and no known TCP exit. `unchecked` has no current result. The counts sum to online proxies.
