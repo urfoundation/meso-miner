@@ -172,7 +172,7 @@ func TestTopFourResourceRowsFitAt80x24(t *testing.T) {
 		restart bool
 		want    []string
 	}{
-		{"lifetime totals", "", false, []string{" lifetime 300.0 GiB", " lifetime 500.0 GiB", "gor   42"}},
+		{"lifetime totals", "", false, []string{"clients", "uniq      134 (7/22)", "gor   42"}},
 		{"restart pending", "", true, []string{"RESTART PENDING", "gor   42"}},
 		{"one line reason", short, false, []string{short, "gor   42"}},
 		// Too much for one screen: the Now panel keeps the whole reason.
