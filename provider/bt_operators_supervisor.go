@@ -256,6 +256,10 @@ func (self *operatorSupervisor) applyList(snapshot *operatorlist.Snapshot) {
 	fmt.Fprintf(self.log, "operator list %s (%s): %d operators\n", snapshot.Sha256, source, len(snapshot.List.Operators))
 	listed := map[string]bool{}
 	for _, operator := range snapshot.List.Operators {
+		if _, err := operatorlist.CheckPin(self.settings.baseStateDir, operator, snapshot.Signed); err != nil {
+			fmt.Fprintf(self.log, "operator %s is left out: %v\n", operator.Domain, err)
+			continue
+		}
 		listed[operator.Domain] = true
 		state, ok := self.operators[operator.Domain]
 		switch {
@@ -383,7 +387,7 @@ func (self *operatorSupervisor) checkCredentials(requestCtx context.Context, dom
 	}
 	go func() {
 		result := operatorSignIn{domain: domain}
-		network, err := self.hooks.signIn(requestCtx, hotkeyauth.Settings{ApiUrl: apiUrl, Hotkey: self.settings.hotkey})
+		network, err := self.hooks.signIn(requestCtx, hotkeyauth.Settings{ApiUrl: apiUrl, Operator: domain, Hotkey: self.settings.hotkey})
 		if err == nil {
 			result.created = network.Created
 			err = persistOperatorJwt(jwtPath, network.ByJwt)

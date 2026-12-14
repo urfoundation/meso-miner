@@ -277,7 +277,7 @@ func (self *testOperatorFixture) publish(operators ...operatorlist.Operator) {
 		self.t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprint(list)))
-	self.list.Set(&operatorlist.Snapshot{List: list, Sha256: "sha256:" + hex.EncodeToString(sum[:]), FetchedAt: testOperatorEpoch})
+	self.list.Set(&operatorlist.Snapshot{List: list, Sha256: "sha256:" + hex.EncodeToString(sum[:]), FetchedAt: testOperatorEpoch, Signed: true})
 }
 
 func (self *testOperatorFixture) start(command operatorChildCommand) (operatorChildProcess, error) {
@@ -759,7 +759,7 @@ func TestOperatorSupervisorAutoRegisterWritesTheJwt(t *testing.T) {
 	fixture.settings.autoRegister = true
 	fixture.settings.hotkey = hotkey
 	fixture.signIn = func(_ context.Context, settings hotkeyauth.Settings) (*hotkeyauth.Network, error) {
-		if settings.Hotkey != hotkey || settings.ApiUrl != "https://api.local.example" {
+		if settings.Hotkey != hotkey || settings.ApiUrl != "https://api.local.example" || settings.Operator != "local.example" {
 			t.Errorf("sign-in settings = %+v", settings)
 		}
 		return &hotkeyauth.Network{ByJwt: "jwt:created", Created: true}, nil
