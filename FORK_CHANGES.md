@@ -4859,3 +4859,11 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 **Behavior**: a flush adds the process's own increments above a recorded baseline to the latest stored totals, under a nonblocking sidecar lock, instead of taking max per series. Catch-up adds the part of the store this process has not folded in yet and marks the imported bytes inherited, so the provider's delta accounting does not report them as new traffic. The final save waits up to 250 ms for the other process to release the store. A slot that changes identity hands its counters to the old identity's base and starts the new identity's baseline at the slot's totals, so the old bytes are not counted again under the new key. An unreadable store is left in place; an unparsable one is rebuilt.
 
 **How to Identify in New Upstream**: search for `metricsProxyApplied`, `counterSeedValues`, `tryMetricsStoreLock` and `addProviderMetricCounters`.
+
+## HTTP/3 Extender Framing on quic-go v0.66.0
+
+**Purpose**: Keep the HTTP/3 extender dial on the v0.64.1 wire format after the quic-go bump to v0.66.0.
+
+**Behavior**: the client frames its request on the QUIC stream with QPACK instead of quic-go's `http3.RequestStream.SendRequestHeader`, and the server flushes the response header before `HTTPStream` takes the stream over. The dial checks GOAWAY, SETTINGS, control stream placement and the declared Content-Length.
+
+**How to Identify in New Upstream**: search for `extenderH3Stream`, `startExtenderH3ControlWatcher` and `writeResponseAndTakeOver`.
