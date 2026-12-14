@@ -209,7 +209,7 @@ urnet-tools top --theme neon
 
 Press `]` or `[`, or `PageDown` and `PageUp`, to move between pages. A number key goes straight to a page, and a click on a strip tab does the same. Press `b` to open the Bytes page directly. The strip is on by default and `p` hides it or shows it again. A hidden strip gives its row back to the graphs. Page 1 keeps the dashboard that earlier versions drew.
 
-The overview graphs on page 1 are mirrored, like the graphs in btop. An idle graph is a thin line on the middle row. A busy graph grows up and down from that row. The axis shows the top value on the first and last row and zero on the middle row. This applies to the braille style with at least three rows.
+The overview graphs on page 1 are mirrored, like the graphs in btop. An idle graph is a thin line on the middle row. A busy graph grows up and down from that row. The height follows the cube root of the rate, so a quiet rate stays visible while a burst fills the top of the graph. The axis shows the top value on the first and last row and zero on the middle row. On a graph of nine rows or more it also marks intermediate values on the same scale. A marker shows the highest reading in view. The trace draws in every symbol set, including ASCII. A graph narrower than 24 columns has no axis.
 
 Page 2 draws the mirrored transfer chart, with billable traffic above the center line and total traffic below it. Pages 3 and 4 draw billable and total traffic by direction, upload above the line and download below. Page 3 also draws the billable packet rate as a pink curve that scales on its own peak, so a packet rate and a byte rate each reach their own maximum. Page 5 draws the share of the last 60 seconds that each transport carried, with H1 and H1+ as separate segments. A page is left out of the strip when the provider reports nothing for it.
 
@@ -255,6 +255,10 @@ H1 connections: 25, of them 5 on the H1+ carrier (20%)
 ```
 
 The window is 60 seconds, the same window the Remote page draws. The page differences the newest transport counters against the newest reading a window back; a session shorter than a window uses the oldest reading it has, so the bar is live from the second poll and the caption names the span it covers.
+
+When the provider reports transport diagnostics, the table gains columns for attempts, failures, last error (its stage and class), next retry, oldest session and datagram RX drops. The columns need a screen wider than 78 columns. The last columns in that list drop first as the width runs short, so the rate column keeps its 12 cells. Attempts, failures and datagram drops show a rate per minute over the window. A counter with only one reading shows its total since start with `since start`.
+
+Below the table, the handshake block, headed `E2E handshake since start`, lists attempts, `TLS ok` and `TLS failed`, `identity verified` and `identity failed`, `PQE sessions` and `no-PQE sessions`, and the `TLS curves` used, each with its count. Blocks that the provider does not report are left out. The caption adds `H3 mode:` and the mode the provider runs, such as `off`, `direct`, `on`, `auto` or `all`.
 
 The bar is one row across the content width. Each kind takes a run of cells in proportion to the bytes it carried, by the largest remainder, so the runs add up to exactly the bar width and every kind that carried traffic keeps at least one cell. The first and last cells are half blocks, which rounds the ends. H1 and H1+ are separate carriers and separate segments. The colors are green for H3, light blue for H1, the URnetwork blue for H1+, pink for WhoDis and yellow for its pump. The mono and ASCII themes draw the bar in `#` cells and use `*` and `o` for the markers.
 
