@@ -27,8 +27,11 @@
 
 - **The `moved` figure and the proxy counter rows say what they count.** `moved` is every byte on the provider's sockets, including forwarded and control traffic, so it is expected to be larger than billable. The Bytes page dates the lifetime figures when the provider records their start, and its per-proxy rows are sums that include each record's restored history, not live readings. `urnet-tools status` prints lifetime moved on its moved row.
 - **Trim breaks ties toward UDP-capable and dual-stack proxies.** When two running proxies tie on health, traffic and grade, trim sheds the one with fewer confirmed capabilities. A fresh UDP relay result and a confirmed IPv6 path count as one point each. Capability never overrides earnings or grade.
+- **Go 1.27.5 and `quic-go` v0.66.0.** The module toolchain moves to Go 1.27.5, and `quic-go` updates to v0.66.0 (`go.mod`).
 
 ### Fixed
+
+- **Signed operator list endpoint pins.** `go.mod` drops the temporary `sn` fork replace and pins `github.com/urfoundation/sn`. Operator auth, the supervisor, and hotkey wallet commands enforce signed endpoint pins so an unsigned legacy cache cannot move operator endpoints (`provider/bt_operators.go`, `provider/bt_operators_supervisor.go`, `provider/hotkey_wallet.go`). When one operator fails its pin check, hotkey wallet commands skip it with the reason and serve the others. A pin check that fails on storage is retried on a 1-minute timer and on the next snapshot.
 
 - **Failed new NAT flows drop the packet and clear their indexes.** A UDP datagram or ICMP echo whose newly opened flow closes before handoff is dropped instead of opening a second flow (`ip.go`, `ip_icmp.go`). A failed shared UDP flow, including a failed retry replacement, is removed from both flow indexes and releases its source session.
 - **`urnet-tools top` does not run `sudo` when it cannot suspend the terminal, and clears stale transport readings.** Enabling lingering stops with a notice giving the `sudo loginctl enable-linger <user>` command for a root shell when the terminal cannot be handed back. A reply without a `transports` block clears the saved transport history instead of keeping old readings.
