@@ -4867,3 +4867,11 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 **Behavior**: the client frames its request on the QUIC stream with QPACK instead of quic-go's `http3.RequestStream.SendRequestHeader`, and the server flushes the response header before `HTTPStream` takes the stream over. The dial checks GOAWAY, SETTINGS, control stream placement and the declared Content-Length.
 
 **How to Identify in New Upstream**: search for `extenderH3Stream`, `startExtenderH3ControlWatcher` and `writeResponseAndTakeOver`.
+
+## NAT Flow-Open Drop and Index Cleanup
+
+**Purpose**: Stop a failed new UDP or ICMP flow from opening a second flow for the same packet, and clean up failed shared UDP flow entries.
+
+**Behavior**: When a packet or echo opens a new flow that closes before handoff, `udpSend` and `icmpSend` drop it instead of opening a second flow. One-time replacement stays for closed flows found in the index. When a shared UDP flow created by `udpSend` (or its retry replacement) fails to open, `removeSequenceWithLock` removes it from `sequences` and `sourceSequences`, releases its source session, and closes it.
+
+**How to Identify in New Upstream**: search for `createdSequence` and `removeSequenceWithLock` in `ip.go` and `ip_icmp.go`.

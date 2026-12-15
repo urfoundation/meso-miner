@@ -254,7 +254,7 @@ whodis pump   unused                                              0 B/s
 H1 connections: 25, of them 5 on the H1+ carrier (20%)
 ```
 
-The window is 60 seconds, the same window the Remote page draws. The page differences the newest transport counters against the newest reading a window back; a session shorter than a window uses the oldest reading it has, so the bar is live from the second poll and the caption names the span it covers.
+The window is 60 seconds, the same window the Remote page draws. The page differences the newest transport counters against the newest reading a window back; a session shorter than a window uses the oldest reading it has, so the bar is live from the second poll and the caption names the span it covers. A reply without a `transports` block clears the saved history so stale readings do not stay on screen.
 
 When the provider reports transport diagnostics, the table gains columns for attempts, failures, last error (its stage and class), next retry, oldest session and datagram RX drops. The columns need a screen wider than 78 columns. The last columns in that list drop first as the width runs short, so the rate column keeps its 12 cells. Attempts, failures and datagram drops show a rate per minute over the window. A counter with only one reading shows its total since start with `since start`.
 
@@ -287,7 +287,7 @@ The `BYTES` block in the Now panel shows billable and moved bytes for the curren
 
 Only totals are saved, in `~/.urnetwork/lifetime_metrics.json`: bytes, a client count and the dates they began. The snapshot `traffic` block carries `lifetime_traffic_since`, the date the saved traffic totals began, when the provider has an exact start to report. Client IDs stay in memory, are dropped 24 hours after their last packet and are never written to disk. So `1h / 24h` start empty after a restart, and `uniq all` counts a client again when its traffic spans a restart, an update or a hot swap, or when it comes back after 24 hours without traffic.
 
-Press `m` to open the menu. The reset rows independently clear saved traffic totals and the unique-client count. Select a reset row, press `Enter`, then confirm with uppercase `R`. Resetting unique clients also clears the hourly and daily counts. During a hot swap, pending client observations from another process are dropped when it detects a reset, including observations that cannot be ordered against the reset. A traffic reset reaches the other process within about a second, and what that process moves before then is not counted. The current process totals continue until the provider restarts.>>>>>>> docs(urtop): document heatmap dot motion and proxy.motion setting
+Press `m` to open the menu. The reset rows independently clear saved traffic totals and the unique-client count. Select a reset row, press `Enter`, then confirm with uppercase `R`. Resetting unique clients also clears the hourly and daily counts. During a hot swap, pending client observations from another process are dropped when it detects a reset, including observations that cannot be ordered against the reset. A traffic reset reaches the other process within about a second, and what that process moves before then is not counted. The current process totals continue until the provider restarts.
 
 ## Lingering for systemd user units
 
@@ -295,7 +295,7 @@ A provider that runs as a systemd user unit stops when the account logs out unle
 
 When lingering is off, a full width banner sits above the page tabs: `LINGERING IS OFF for <user>: the provider STOPS when you log out. [ click here or press L to fix ]`. It cannot be dismissed for the session, and it goes away by itself within a few seconds of a recheck that finds lingering on.
 
-A click on the banner or `L` opens a confirmation dialog that lists the exact command. `No` is selected, and Esc, `n` or Enter on No closes it without running anything. On Yes top tries `loginctl enable-linger <user>` as the current user first, which many systems allow for your own account. If that is refused, it runs the same command under sudo with the terminal given back to the shell, so the password prompt works. Top then reads lingering again and says what it found. A failure keeps the banner and shows the first line of the error with the command to run by hand.
+A click on the banner or `L` opens a confirmation dialog that lists the exact command. `No` is selected, and Esc, `n` or Enter on No closes it without running anything. On Yes top tries `loginctl enable-linger <user>` as the current user first, which many systems allow for your own account. If that is refused, it suspends the terminal and runs the same command under sudo so the password prompt works. When the terminal cannot be suspended, top stops and shows the `sudo loginctl enable-linger <user>` command to run in a root shell. Top then reads lingering again and says what it found. A failure keeps the banner and shows the first line of the error with the command to run by hand.
 
 ## Docker top
 
