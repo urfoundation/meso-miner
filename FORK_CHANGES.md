@@ -4741,7 +4741,7 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 
 **Purpose**: Keep the supervisor exit contract to the provider runtime, name both runtimes when a mainnet fleet command refuses an authority document for the wrong one, and rebuild the operator documentation around symptoms.
 
-**Files Modified**: `provider/main.go`, `provider/fleet.go`, `provider/fleet_mainnet_runtime.go`, `provider/fleet_runtime_catalog.go`, `provider/fleet_mainnet_admission_test.go`, `provider/fleet_runtime_catalog_test.go`, `docs/Troubleshooting.md`, `docs/HotSwap.md`, `docs/urnet-tools-go.md`, `docs/Bittensor-Fleet.md`, `docs/Bittensor-Head-Tier.md`, `docs/Bittensor-Operations.md`, `docs/Bittensor-Quick-Start.md`, `docs/Bittensor-Hotkey-Delegation.md`, `docs/Bittensor-Claim-Daemons.md`, `docs/Bittensor-Glossary.md`, `LOG_REFERENCE.md`, `CHANGELOG.md`, `releases/next-2026-12.md`.
+**Files Modified**: `provider/main.go`, `provider/fleet.go`, `provider/fleet_mainnet_runtime.go`, `provider/fleet_runtime_catalog.go`, `provider/fleet_mainnet_admission_test.go`, `provider/fleet_runtime_catalog_test.go`, `docs/Troubleshooting.md`, `docs/HotSwap.md`, `docs/urnet-tools-go.md`, `docs/Bittensor-Fleet.md`, `docs/Bittensor-Head-Tier.md`, `docs/Bittensor-Operations.md`, `docs/Bittensor-Quick-Start.md`, `docs/Bittensor-Hotkey-Delegation.md`, `docs/Bittensor-Claim-Daemons.md`, `docs/Bittensor-Glossary.md`, `LOG_REFERENCE.md`, `CHANGELOG.md`, `releases/<tag>.md` (written at tag time).
 
 **Files Added**: `provider/exit_codes_test.go`.
 
@@ -4760,7 +4760,7 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 
 **Purpose**: Stop the optimistic handshake path from using a session or an epoch that has closed or failed its identity check, and refuse a peer certificate chain that is empty or starts with an empty certificate instead of reading it.
 
-**Files Modified**: `transfer_encrypt.go`, `CHANGELOG.md`, `releases/next-2026-12.md`.
+**Files Modified**: `transfer_encrypt.go`, `CHANGELOG.md`, `releases/<tag>.md` (written at tag time).
 
 **Changes**:
 - `optimisticallyDeliverHandshakeForEpoch` returns nil when the session context or the epoch context is closed, or when the epoch has failed its identity check.
@@ -4875,3 +4875,11 @@ This also removes exported Go API: the peer capability recorder (`PeerCapability
 **Behavior**: When a packet or echo opens a new flow that closes before handoff, `udpSend` and `icmpSend` drop it instead of opening a second flow. One-time replacement stays for closed flows found in the index. When a shared UDP flow created by `udpSend` (or its retry replacement) fails to open, `removeSequenceWithLock` removes it from `sequences` and `sourceSequences`, releases its source session, and closes it.
 
 **How to Identify in New Upstream**: search for `createdSequence` and `removeSequenceWithLock` in `ip.go` and `ip_icmp.go`.
+
+## Signed Operator List Endpoint Pins
+
+**Purpose**: Enforce signed operator list endpoint pins across operator auth, the supervisor, and hotkey wallet commands, skip only the failing operator in hotkey wallet commands, and retry storage failures on a one-minute timer.
+
+**Files changed**: `provider/bt_operators.go`, `provider/bt_operators_supervisor.go`, `provider/hotkey_wallet.go`.
+
+**How to Identify in New Upstream**: Search for `operatorListSigner` and `leftOut` in `provider/bt_operators.go` and `provider/hotkey_wallet.go`.

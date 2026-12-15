@@ -52,7 +52,7 @@ The Go files in the root directory are the shared engine. By prefix:
 | `reconnect_*.go`, `transport_flap_guard.go` | Protection against reconnect storms |
 | `message_pool*.go`, `memory_budget.go`, `sysmem_*.go`, `tuning.go`, `provider_share_limiter.go` | Memory use, auto-tuning and the optional pacing of provider returns |
 | `jwt.go`, `api*.go` | Platform API client and tokens |
-| `log*.go`, `metrics_prometheus.go`, `trace.go` | Logging and Prometheus metrics |
+| `log*.go`, `metrics_*.go`, `trace.go` | Logging and Prometheus metrics, including the scrape cache and per-proxy series limit |
 
 Test files sit beside the code they test (`*_test.go`). A check that fails once and passes on a re-run is a flaky test. See [Known Flaky Tests](https://github.com/urfoundation/meso-miner/wiki/Known-Flaky-Tests) for the known ones and how to re-run one.
 
