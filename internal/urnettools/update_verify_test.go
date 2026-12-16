@@ -223,7 +223,7 @@ func TestUpdateVerification_HotSwapDecline(t *testing.T) {
 	}
 
 	var err error
-	out := captureStdout(t, func() { err = verifyRestartLoop(p, cfg, true, "") })
+	out := captureStdout(t, func() { err = verifyRestartLoopWithProof(p, cfg, true, "", takeoverProof{snapshotAnswered: true}) })
 
 	if err == nil {
 		t.Fatal("expected error for hotswap verification failure")
@@ -660,7 +660,7 @@ func TestUpdateVerification_UnreadableImageConfirmedBySocketVersion(t *testing.T
 	verifyPruneBackupsFn = func(string, int) { pruned = true }
 
 	var err error
-	out := captureStdout(t, func() { err = verifyRestartLoop(p, cfg, true, "") })
+	out := captureStdout(t, func() { err = verifyRestartLoopWithProof(p, cfg, true, "", takeoverProof{snapshotAnswered: true}) })
 	if err != nil {
 		t.Fatalf("expected success via the control socket, got: %v\n%s", err, out)
 	}
@@ -753,7 +753,7 @@ func TestUpdateVerification_UnreadableImagePassesWhenStartTimeAndStampProveSwap(
 	verifyPruneBackupsFn = func(string, int) { pruned = true }
 
 	var err error
-	out := captureStdout(t, func() { err = verifyRestartLoop(p, cfg, true, "") })
+	out := captureStdout(t, func() { err = verifyRestartLoopWithProof(p, cfg, true, "", takeoverProof{snapshotAnswered: true}) })
 	if err != nil {
 		t.Fatalf("expected success via start time + stamp, got: %v\n%s", err, out)
 	}
