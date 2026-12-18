@@ -207,17 +207,17 @@ urnet-tools top --theme neon
 [1 Overview] [2 Lanes] [3 Gauges] [4 Traffic] [5 Billable] [6 Total] [7 Transports] [8 IPv4 / IPv6] [9 Bytes] [0 Host]
 ```
 
-Press `]` or `[`, or `PageDown` and `PageUp`, to move between pages. A number key goes straight to a page, and a click on a strip tab does the same. Press `b` to open the Bytes page directly. The strip is on by default and `p` hides it or shows it again. A hidden strip gives its row back to the graphs. Page 1 keeps the dashboard that earlier versions drew.
+Press `]` or `[`, or `PageDown` and `PageUp`, to move between pages. A number key goes straight to a page, a click on a strip tab does the same, and `b` opens the Bytes page directly. The strip is on by default and `p` hides it or shows it again. A hidden strip gives its row back to the graphs. Page 1 keeps the dashboard that earlier versions drew.
 
-The overview graphs on page 1 are mirrored, like the graphs in btop. An idle graph is a thin line on the middle row. A busy graph grows up and down from that row. The height follows the cube root of the rate, so a quiet rate stays visible while a burst fills the top of the graph. The axis shows the top value on the first and last row and zero on the middle row. On a graph of nine rows or more it also marks intermediate values on the same scale. A marker shows the highest reading in view. The trace draws in every symbol set, including ASCII. A graph narrower than 24 columns has no axis.
+The throughput graphs on page 1 (Billable and Total, or one Throughput graph on a short screen) are mirrored, like the graphs in btop. An idle graph is a thin line on the middle row. A busy graph grows up and down from that row. The height grows with the cube root of the rate, so a small rate stays visible beside a burst. The footer under each graph reads `Cube-root scale`, followed by `◆ peak` (`^` in ASCII) and, on a time window when it fits, the peak rate. The axis shows the top value on the first and last row and zero on the middle row, and a graph of nine rows or more adds labels between them. The mirrored trace draws in every symbol style. The value scale rises at once when a burst needs it, and it comes down only after the peak has stayed low for 30 seconds, or for the window when that is shorter.
 
-The Traffic page (page 4) draws the mirrored transfer chart, with billable traffic above the center line and total traffic below it. Pages 5 and 6 draw billable and total traffic by direction, upload above the line and download below. Page 5 also draws the billable packet rate as a pink curve that scales on its own peak, so a packet rate and a byte rate each reach their own maximum. Page 5 draws the share of the last 60 seconds that each transport carried, with H1 and H1+ as separate segments. A page is left out of the strip when the provider reports nothing for it.
+The Traffic page (page 4) draws the mirrored transfer chart, with billable traffic above the center line and total traffic below it. Pages 5 and 6 draw billable and total traffic by direction, upload above the line and download below. Page 5 also draws the billable packet rate as a pink curve that scales on its own peak, so a packet rate and a byte rate each reach their own maximum. The Transports page (page 7) draws the share of the last 60 seconds that each transport carried, with H1 and H1+ as separate segments. A page is left out of the strip when the provider reports nothing for it.
 
-The graphs show a fixed time scale of 10s, 1m, 5m or 15m and fill the plot from edge to edge whatever the terminal width. Press `w` for the next scale and `W` for the previous one. The choice is saved in `top.conf` as `graph.window`. A scale that is still collecting says how much it holds, for example `Billable, 15m (collecting 40s)`. The `t` key switches the history between the last 10m, 1h and 24h, and the longer two use binned snapshot history.
+The graphs show a fixed time scale of 10s, 1m, 5m or 15m and fill the plot from edge to edge whatever the terminal width. Press `w` for the next scale and `W` for the previous one. The choice is saved in `top.conf` as `graph.window`. A scale that is still collecting says how much it holds, for example `Billable, 15m (collecting 40s)`.
 
 The Now panel keeps the highest live, one minute and five minute rate it has seen since it started, for billable and for total traffic. A one or five minute peak counts only once its window is full, so the first minute cannot set a false one. The block is left out when the column has no rows to spare, and nothing about it is stored.
 
-`K` switches between mouse mode and keyboard mode, and the footer names the mode that is on. Keyboard mode leaves the terminal's own text selection alone. `--no-mouse` starts in keyboard mode. `c` copies the current screen to the clipboard and the message says which path ran.
+`K` switches between mouse mode and keyboard mode, and the footer names the mode that is on. Keyboard mode leaves the terminal's own text selection alone. `--no-mouse` starts in keyboard mode. `c` copies the current screen, but only when a clipboard is available. It tries a local clipboard tool first (`wl-copy`, `xclip`, `xsel`, or the Windows clipboard under WSL), then the terminal's own clipboard through an OSC 52 escape sequence, and if neither works it saves the screen to a file. The message above the footer says which path ran, and `No clipboard here (…); saved N lines to …` means the copy went to the file only.
 
 The logo draws as a splash when top starts, as a dim watermark in a graph that has no data yet, and in the About window on `A`. Turn it off with `--no-logo`, `URNET_NO_LOGO=1` or `ui.logo = off` in the top settings file. The same switches keep the artwork out of the version output, the help pages, the full status view and the installer welcome.
 
@@ -235,7 +235,7 @@ The Lanes and Gauges pages ask the provider for its CPU split with the control s
 
 ## Rates and bytes in the Now panel
 
-The panel opens with a `RATE` block. `billable` and `total` each show the current rate and the provider's one and five minute averages under `now`, `1m` and `5m`. The now column keeps the full unit and the two average columns use the short units (`K`, `M`, `G`, `T`). The billable rate is green while it moves and dim when it is idle or the connection is stale. When the panel is too narrow for all three columns, `5m` drops first and then `1m`; the now column always stays.
+The panel opens with a `RATE` block. `billable` and `total` each show the current rate and the provider's one and five minute averages under `now`, `1m` and `5m`. The now column keeps the full unit and the two average columns use the short units (`K`, `M`, `G`, `T`). The billable rate is green while it moves and dim when it is idle or the connection is stale. When the panel is too narrow for all three columns, `5m` drops first and then `1m`. The now column always stays.
 
 When the provider reports IP family counters, a `family` line shows the IPv4 and IPv6 share of the billable rate. The shares are whole numbers that add to 100 and use the IPv4 and IPv6 palette colors. The line is left out when the provider sends no family block or the panel has no row for it.
 
@@ -264,7 +264,7 @@ The Resources panel lists the figures the provider process reports: heap, open f
 
 ## The Transports page
 
-Page 5 draws the share of the window's traffic that each transport carried, in the shape of the client app's transport bar. It appears once the provider has answered with a transport block, and it stays out of the strip on a provider that predates the block.
+The Transports page (page 7) draws the share of the window's traffic that each transport carried, in the shape of the client app's transport bar. It appears once the provider has answered with a transport block, and it stays out of the strip on a provider that predates the block. If a later reply has no transports block (for example after restarting onto an older build), the page clears its stored readings and falls back to its no-data state.
 
 ```
 last 60s
@@ -283,11 +283,13 @@ whodis pump   unused                                              0 B/s
 H1 connections: 25, of them 5 on the H1+ carrier (20%)
 ```
 
-The window is 60 seconds, the same window the Traffic page draws. The page differences the newest transport counters against the newest reading a window back; a session shorter than a window uses the oldest reading it has, so the bar is live from the second poll and the caption names the span it covers. A reply without a `transports` block clears the saved history so stale readings do not stay on screen.
+The window is 60 seconds, the same window the Traffic page draws. The page differences the newest transport counters against the newest reading a window back; a session shorter than a window uses the oldest reading it has, so the bar is live from the second poll and the caption names the span it covers.
 
-When the provider reports transport diagnostics, the table gains columns for attempts, failures, last error (its stage and class), next retry, oldest session and datagram RX drops. The columns need a screen wider than 78 columns. The last columns in that list drop first as the width runs short, so the rate column keeps its 12 cells. Attempts, failures and datagram drops show a rate per minute over the window. A counter with only one reading shows its total since start with `since start`.
+The caption also names the provider's effective H3 mode when the provider reports it, for example `H3 mode: on (beside H1 on the direct slot)`. The modes are `off`, `direct`, `on`, a count of proxies, `all` and `auto`.
 
-Below the table, the handshake block, headed `E2E handshake since start`, lists attempts, `TLS ok` and `TLS failed`, `identity verified` and `identity failed`, `PQE sessions` and `no-PQE sessions`, and the `TLS curves` used, each with its count. Blocks that the provider does not report are left out. The caption adds `H3 mode:` and the mode the provider runs, such as `off`, `direct`, `on`, `auto` or `all`.
+A kind that carried traffic but less than 1% of the window shows `<1%` in place of its share. A kind that carried nothing shows `unused`. The table in the sample is the layout at 80 columns. On a box wider than 78 columns the table adds attempts, failures, last error, next retry, oldest session and datagram RX drops for each transport that reports them. Those columns give way in the reverse order when the width runs short, so datagram RX drops go first and attempts last. A counter shows a per-minute rate over the window, or the total since start while only one reading exists.
+
+When the provider reports its end-to-end handshake tracker, the page ends with `E2E handshake since start`. It counts attempts, TLS ok and failed, identity verified and failed, PQE and non-PQE sessions, and the TLS curves the sessions negotiated. Attempts and TLS outcomes count each epoch, including rekeys. A verification opens a session only on its first verified epoch.
 
 The bar is one row across the content width. Each kind takes a run of cells in proportion to the bytes it carried, by the largest remainder, so the runs add up to exactly the bar width and every kind that carried traffic keeps at least one cell. The first and last cells are half blocks, which rounds the ends. H1 and H1+ are separate carriers and separate segments. The colors are green for H3, light blue for H1, the URnetwork blue for H1+, pink for WhoDis and yellow for its pump. The mono and ASCII themes draw the bar in `#` cells and use `*` and `o` for the markers.
 
@@ -297,14 +299,14 @@ The table repeats the window per kind, with the payload as a rate over the span,
 
 ## IPv4 and IPv6 traffic
 
-Page 6 splits billable traffic by IP version. It uses the same mirrored layout as the direction pages, with two curves in each half:
+The IPv4 / IPv6 page splits billable traffic by IP version. It uses the same mirrored layout as the direction pages, with two curves in each half:
 
 - IPv4 is drawn in the green the other pages use.
 - IPv6 is drawn in the URnetwork blue. The colorblind theme uses its accent, and a theme without colour tells the two apart by the `#` and `+` glyphs. A `*` marks a cell where the IPv4 and IPv6 curves overlap.
 
 Each half carries two series, so the legend, the corner averages and the peak label all name both figures, in the same order as the legend. The bold line under the box title is the window share, for example `IPv4 78%  IPv6 22%`. The two percentages are whole numbers and always add to 100, IPv6 taking the remainder. A window with no traffic reads `IPv4 0%  IPv6 0%  idle`.
 
-Press `s` on page 6 to switch between the combined view and a split view with one chart per family. In split view, IPv4 and IPv6 each get a title row and their own scale, so a small IPv6 flow fills its own chart height. The two charts stack vertically when the box is tall enough, move side by side on shorter wide screens, and fall back to the combined chart when the screen has too little room. The choice lasts for the current session only.
+Press `s` on the IPv4 / IPv6 page to switch between the combined view and a split view with one chart per family. In split view, IPv4 and IPv6 each get a title row and their own scale, so a small IPv6 flow fills its own chart height. The two charts stack vertically when the box is tall enough, move side by side on shorter wide screens, and fall back to the combined chart when the screen has too little room. The choice lasts for the current session only.
 
 The provider counts IPv6 traffic and derives IPv4 by subtraction, so both curves are real figures from the same second. The IPv6 counters start at zero on every provider start and are not persisted, so a provider that just restarted reads as IPv4 until new IPv6 traffic arrives.
 
@@ -314,7 +316,7 @@ The page appears only when the provider reports the split. A provider that preda
 
 The `BYTES` block in the Now panel shows billable and moved bytes for the current provider process in the `session` column and, when available, their saved lifetime totals in the `lifetime` column. On upgrade from an earlier build that persisted only billable bytes, lifetime moved starts at zero and can read lower than lifetime billable until new traffic accumulates. `urnet-tools status` prints the same figures on its `moved` row: session billable and moved, then lifetime billable and lifetime moved when the provider reports them. `clients` is the current client count. `uniq all` counts distinct source client IDs observed since tracking began, and `1h / 24h` counts distinct IDs with traffic during the last hour and day. These are network client IDs, not necessarily distinct people or devices. Counts start when the provider first records them, so earlier client history is not included.
 
-Only totals are saved, in `~/.urnetwork/lifetime_metrics.json`: bytes, a client count and the dates they began. The snapshot `traffic` block carries `lifetime_traffic_since`, the date the saved traffic totals began, when the provider has an exact start to report. Client IDs stay in memory, are dropped 24 hours after their last packet and are never written to disk. So `1h / 24h` start empty after a restart, and `uniq all` counts a client again when its traffic spans a restart, an update or a hot swap, or when it comes back after 24 hours without traffic.
+Only totals are saved, in `~/.urnetwork/lifetime_metrics.json`: bytes, a client count and the dates they began. The snapshot `traffic` block also carries `lifetime_traffic_since`, the date the saved traffic totals began, when the provider has an exact start to report. Client IDs stay in memory, are dropped 24 hours after their last packet and are never written to disk. So `1h / 24h` start empty after a restart, and `uniq all` counts a client again when its traffic spans a restart, an update or a hot swap, or when it comes back after 24 hours without traffic.
 
 Press `m` to open the menu. The reset rows independently clear saved traffic totals and the unique-client count. Select a reset row, press `Enter`, then confirm with uppercase `R`. Resetting unique clients also clears the hourly and daily counts. During a hot swap, pending client observations from another process are dropped when it detects a reset, including observations that cannot be ordered against the reset. A traffic reset reaches the other process within about a second, and what that process moves before then is not counted. The current process totals continue until the provider restarts.
 
