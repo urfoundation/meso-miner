@@ -1377,7 +1377,7 @@ else
       echo "KNOWN-GAP: (old-tool coverage) pre-refresh re-pin could not confirm the handoff (takeover landed, confirmation timed out; non-fatal -- see the gated re-pin below)" | tee -a "$REPORT"
       ok "T: (old-tool coverage) pre-refresh re-pin reproduced the known verification gap (documented, non-fatal)"
     elif echo "$T_OLD_RPIN_OUT" | grep -qE "status 404|fetch release .*not found"; then
-      echo "KNOWN-GAP: (old-tool coverage) pre-refresh tool belongs to the pre-switch release repository (full-bars/meso-miner) and cannot resolve $EXPECTED_VERSION; the urfoundation tool refresh below replaces it" | tee -a "$REPORT"
+      echo "KNOWN-GAP: (old-tool coverage) the pre-refresh tool belongs to the pre-switch release repository and cannot resolve $EXPECTED_VERSION; the urfoundation tool refresh below replaces it" | tee -a "$REPORT"
       ok "T: (old-tool coverage) pre-refresh tool cannot resolve the urfoundation release (known repository-switch gap)"
     else
       bad "T: (old-tool coverage) pre-refresh re-pin failed unexpectedly (exit $T_OLD_RPIN_RC)"
