@@ -1422,11 +1422,11 @@ else
   # installed; -f does not bypass that. Run the command and verify it stays on
   # the target, but record that the update path was not exercised.
   T_BIN_VER_BEFORE_REPIN=$(t_version)
-  if echo "$T_BIN_VER_BEFORE_REPIN" | grep -qF "$EXPECTED_BASE"; then
+  if [ -n "$T_BIN_VER_BEFORE_REPIN" ] && [ "$T_BIN_VER_BEFORE_REPIN" = "$EXPECTED_VERSION" ]; then
     T_REPIN_OUT=$(timeout 300 urnet-tools update --tag "$EXPECTED_VERSION" -f 2>&1); T_REPIN_RC=$?
     echo "$T_REPIN_OUT" | tail -8 | sed 's/^/    | /' | tee -a "$REPORT"
     BIN_VER_REPINNED=$(t_version)
-    if [ "$T_REPIN_RC" -eq 0 ] && [ "$BIN_VER_REPINNED" = "$EXPECTED_BASE" ]; then
+    if [ "$T_REPIN_RC" -eq 0 ] && [ "$BIN_VER_REPINNED" = "$EXPECTED_VERSION" ]; then
       skip "T: gated re-pin to $EXPECTED_BASE was a same-version no-op (provider already on $T_BIN_VER_BEFORE_REPIN); update path not exercised"
     else
       t1bad "T: same-version re-pin failed (exit $T_REPIN_RC) or installed $BIN_VER_REPINNED instead of $EXPECTED_BASE. Stopping later sections."
