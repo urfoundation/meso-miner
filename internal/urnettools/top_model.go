@@ -1347,14 +1347,17 @@ func (m *topModel) handle(ev tcellui.Event) topEffect {
 			}
 		case 'a':
 			m.panel = "alerts"
+			m.panelScroll = 0
 		case 'l', 'L':
 			// The banner is the only thing that offers the fix, so the key
 			// does nothing when lingering is on.
 			m.openLingerDialog()
 		case 'i':
 			m.panel = "gauges"
+			m.panelScroll = 0
 		case 'v':
 			m.panel = "carriers"
+			m.panelScroll = 0
 		// Like btop: + lengthens the update interval (slower), - shortens it.
 		case '+', '=':
 			m.stepInterval(1)
@@ -1383,6 +1386,7 @@ func (m *topModel) handle(ev tcellui.Event) topEffect {
 				switch {
 				case m.panel == "goroutines":
 					m.panel, m.rt.showing = "", false
+					m.panelScroll = 0
 				case m.withInternals:
 					// The Internals panel is on screen: the list replaces its rows.
 					m.rt.showing = !m.rt.showing
@@ -1391,6 +1395,7 @@ func (m *topModel) handle(ev tcellui.Event) topEffect {
 					// overlay like the alerts and the gauges. Without this the
 					// key flipped a hidden switch and nothing showed.
 					m.panel, m.rt.showing = "goroutines", true
+					m.panelScroll = 0
 				}
 				m.rt.gLast = time.Time{}
 			}
