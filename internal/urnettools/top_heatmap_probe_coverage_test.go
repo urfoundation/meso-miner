@@ -447,9 +447,9 @@ func TestProbeCoverageSessionKeysAndNotPersisted(t *testing.T) {
 	if !m.proxyHeatmapLinked {
 		t.Fatal("x did not enable linked maps")
 	}
-	pressRune(m, 'X')
+	pressRune(m, 'x')
 	if m.proxyHeatmapLinked {
-		t.Fatal("X did not disable linked maps")
+		t.Fatal("second x did not disable linked maps")
 	}
 	pressRune(m, 'x')
 	if !m.proxyHeatmapLinked {
