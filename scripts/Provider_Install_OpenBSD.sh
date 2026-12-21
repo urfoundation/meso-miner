@@ -458,6 +458,37 @@ write_rc_script() {
     fi
 }
 
+# link_tool puts urnet-tools and provider on the default PATH. The binaries
+# stay in the root-owned install tree and /usr/local/bin only holds symlinks
+# to them, so `doas urnet-tools ...` and `provider ...` resolve without any
+# shell configuration.
+link_tool() {
+    _dir="${1:-/usr/local/bin}"
+    for _pair in "urnet-tools:urnet-tools" "provider:urnetwork"; do
+        _name="${_pair%%:*}"
+        _target="${_pair#*:}"
+        _link="$_dir/$_name"
+        if [ -e "$_link" ] && [ ! -L "$_link" ]; then
+            pr_warn "%s exists and is not a symlink; leaving it alone" "$_link"
+            continue
+        fi
+        priv ln -sfn "$install_path/bin/$_target" "$_link" ||
+            pr_warn "Could not link %s; run: ln -sf %s %s" "$_link" "$install_path/bin/$_target" "$_link"
+    done
+}
+
+remove_tool_links() {
+    _dir="${1:-/usr/local/bin}"
+    for _pair in "urnet-tools:urnet-tools" "provider:urnetwork"; do
+        _name="${_pair%%:*}"
+        _target="${_pair#*:}"
+        _link="$_dir/$_name"
+        [ -L "$_link" ] || continue
+        if [ "$(priv readlink "$_link" 2>/dev/null)" = "$install_path/bin/$_target" ]; then
+            priv rm -f "$_link"
+        fi
+    done
+}
 # write_rc_script_body [user] emits the rc.d script on stdout so it can be piped
 # to `sudo tee` without a second copy of the template drifting.
 #
@@ -866,16 +897,7 @@ do_install() {
 
     priv mv -f "$staged_tool" "$install_path/bin/urnet-tools" || { pr_err "Failed to install urnet-tools"; exit 1; }
     staged_tool=""
-    # Link before replacing the provider, so a link failure leaves its live
-    # binary untouched and no provider rollback is needed.
-    if [ ! -e /usr/local/bin/urnet-tools ] || [ -L /usr/local/bin/urnet-tools ]; then
-        if ! priv ln -sf "$install_path/bin/urnet-tools" /usr/local/bin/urnet-tools; then
-            pr_err "Could not link urnet-tools into /usr/local/bin; provider binary was not replaced"
-            exit 1
-        fi
-    else
-        pr_warn "/usr/local/bin/urnet-tools already exists; leaving it unchanged"
-    fi
+    link_tool
     priv mv -f "$staged" "$provider_bin" || {
         pr_err "Failed to install binary"
         priv_rm "$staged"
