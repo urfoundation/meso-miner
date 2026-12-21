@@ -13,7 +13,7 @@ import (
 	"github.com/urnetwork/connect/internal/tui"
 )
 
-func bufferToANSI(b *tui.Buffer) string {
+func bufferToANSIWithBG(b *tui.Buffer) string {
 	var sb strings.Builder
 	for y := 0; y < b.Height(); y++ {
 		var last tui.Style
@@ -194,7 +194,7 @@ func TestDumpProductionIPv6LayerANSI(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(outPath, []byte(bufferToANSI(b)), 0o644); err != nil {
+	if err := os.WriteFile(outPath, []byte(bufferToANSIWithBG(b)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
