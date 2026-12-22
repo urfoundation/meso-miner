@@ -719,25 +719,89 @@ func TestUpdateVerification_HotSwapDowngradeLegacyWithoutPID(t *testing.T) {
 	}
 }
 
-// A proof-capable provider whose socket still answers from the parent cannot
-// be rolled back on timeout: the handoff can complete between the last poll
-// and the rollback decision, so the installed binary must stay untouched.
-func TestUpdateVerification_HotSwapProofCapableReachableParentNoRollback(t *testing.T) {
+// The candidate never took over (a new binary that dies in preflight): the
+// parent answers every poll, the last one included, with the instance the
+// pre-trigger snapshot saw. The binary on disk is what the next restart runs,
+// so the previous one is restored, for a provider with takeover proof as for
+// one without it.
+func TestUpdateVerification_HotSwapParentStillServingRollsBack(t *testing.T) {
 	stubVerifyLoop(t)
 
-	tag := "v3.23.0-fix.37.4"
+	parentTag, tag := "v3.23.0-fix.37.4", "v3.23.0-fix.37.5"
 	p, backup := setupHotSwapRollbackFiles(t, testProvider("/home/user/.urnetwork", 100))
 	cfg := testConfig(tag)
-	verifyPidIsAliveFn = func(int) bool { return true }
-	parentProof := takeoverProof{BuildVersion: tag, InstanceID: "inst-parent", PID: 100}
+	verifyProviderVersionFn = func(string) string { return parentTag }
+	recorded, pruned, declined := false, false, ""
+	verifyRecordSuccessFn = func(string) { recorded = true }
+	verifyPruneBackupsFn = func(string, int) { pruned = true }
+	verifyRecordDeclineFn = func(_, reason string) { declined = reason }
+	parentProof := takeoverProof{snapshotAnswered: true, BuildVersion: parentTag, InstanceID: "inst-parent", PID: 100}
 	verifyTakeoverProofFn = func(Provider) (takeoverProof, bool) { return parentProof, true }
 	verifyDiscoverFn = func() []Provider { return nil }
 
 	err := verifyRestartLoopWithProof(p, cfg, true, backup, parentProof)
-	if err == nil || !strings.Contains(err.Error(), "takeover is not confirmed") || !strings.Contains(err.Error(), "not rolled back") {
-		t.Fatalf("want unconfirmed no-rollback error, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "takeover is not confirmed") || !strings.Contains(err.Error(), "previous binary restored") {
+		t.Fatalf("want an unconfirmed takeover with the previous binary restored, got: %v", err)
+	}
+	if got, err := os.ReadFile(p.Binary); err != nil || string(got) != "old-binary\n" {
+		t.Errorf("installed binary = %q, %v; want the previous one, the parent still serves on it", got, err)
+	}
+	if recorded || pruned || declined != "takeover_failed" {
+		t.Errorf("recorded=%t pruned=%t declined=%q; want only a takeover_failed decline", recorded, pruned, declined)
+	}
+}
+
+// A parent that answered earlier polls is no evidence once the socket goes
+// silent: the successor may have taken traffic without its socket. Only the
+// newest answer decides the rollback.
+func TestUpdateVerification_HotSwapParentThenSilentNoRollback(t *testing.T) {
+	stubVerifyLoop(t)
+
+	tag := "v3.23.0-fix.37.5"
+	p, backup := setupHotSwapRollbackFiles(t, testProvider("/home/user/.urnetwork", 100))
+	parentProof := takeoverProof{snapshotAnswered: true, BuildVersion: "v3.23.0-fix.37.4", InstanceID: "inst-parent", PID: 100}
+	calls := 0
+	verifyTakeoverProofFn = func(Provider) (takeoverProof, bool) {
+		calls++
+		return parentProof, calls <= 44 // 40 window polls, then all but the last of 5 settle polls
+	}
+	verifyDiscoverFn = func() []Provider { return nil }
+
+	err := verifyRestartLoopWithProof(p, testConfig(tag), true, backup, parentProof)
+	if calls != 45 {
+		t.Fatalf("the socket was asked %d times, want 45: the silent poll must be the last", calls)
+	}
+	if err == nil || !strings.Contains(err.Error(), "not rolled back") {
+		t.Fatalf("want an unconfirmed takeover without a rollback, got: %v", err)
 	}
 	assertBinaryNotRolledBack(t, p.Binary)
+}
+
+// A provider without takeover proof, updated to a version without it too: the
+// version string on the socket has no pid or instance behind it, so it does not
+// confirm by itself. The peer-checked evidence still does.
+func TestUpdateVerification_HotSwapLegacyToLegacyNeedsPeerEvidence(t *testing.T) {
+	targetTag := "v3.23.0-fix.37.3"
+	legacySnapshot := takeoverProof{snapshotAnswered: true, BuildVersion: "v3.23.0-fix.37.2"}
+	for _, peerProved := range []bool{false, true} {
+		t.Run(fmt.Sprintf("peerProved=%t", peerProved), func(t *testing.T) {
+			stubVerifyLoop(t)
+			p := testProvider("/home/user/.urnetwork", 100)
+			recorded := false
+			verifyRecordSuccessFn = func(string) { recorded = true }
+			verifyTakeoverProofFn = func(Provider) (takeoverProof, bool) {
+				return takeoverProof{BuildVersion: targetTag}, true
+			}
+			verifyDiscoverFn = func() []Provider { return []Provider{testProvider(p.StateDir, 200)} }
+			verifyRunningImageHandleFn = func(int) (string, error) { return "", errTestImageUnreadable }
+			verifySocketVersionFn = func(Provider, int) (string, bool) { return targetTag, peerProved }
+
+			err := verifyRestartLoopWithProof(p, testConfig(targetTag), true, "", legacySnapshot)
+			if confirmed := err == nil; confirmed != peerProved || recorded != peerProved {
+				t.Fatalf("confirmed=%t recorded=%t, want both %t (err %v)", confirmed, recorded, peerProved, err)
+			}
+		})
+	}
 }
 
 // A different provider instance already answering the socket must prevent a
