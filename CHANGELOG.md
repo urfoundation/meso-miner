@@ -1,8 +1,8 @@
 ## [Unreleased]
 
 - The provider checks contract deadlines against measured platform time. Queue age still uses elapsed local time.
-- Named DNS-over-HTTPS resolvers get two reserved request slots when capacity permits. This lets IPv4 and IPv6 queries proceed together when other resolvers stall.
-- Extender directories discard unused proof data. Active feed servers keep proofs for their subscribers.
+- The provider asks named DNS-over-HTTPS resolvers before the default resolvers.
+- Extender directories discard unused proof data. A provider that runs the extender role keeps the proofs it serves, also across a restart.
 - Pool statistics count discarded returns. The provider can compute its security policy hash without copying the full blocklists.
 
 ### Added
@@ -125,7 +125,6 @@
 - Retry the control socket bind during provider restarts and restore it if it stops answering.
 
 ### Added
-
 
 - **Heatmap dot motion and onset flashes in `urnet-tools top`.** Busy up cells breathe faster and deeper with traffic, while idle and non-up cells stay still. An up proxy flashes white for 350 ms on traffic onset or a three-bucket jump, with a two-second per-proxy cooldown and a frame strobe guard when more than a quarter of visible up cells would flash. The `m` menu adds `Dot motion` (`proxy.motion`: `off`, `flash`, `pulse`, default `pulse`). `mono` and `ASCII` use bold, dim and reverse. A shared 150 ms redraw ticker runs only when Sonar or active heatmap motion needs it.
 
