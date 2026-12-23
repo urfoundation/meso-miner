@@ -2603,8 +2603,7 @@ func runHealthHeartbeat(ctx context.Context, startTime time.Time, profile string
 				keepAddrs[k] = true
 			}
 		}
-		globalProxyFailureHistory.Prune(keepAddrs)
-		globalProvenProxies.Prune(keepAddrs)
+		pruneProxyIdentityStores(keepAddrs)
 
 		// Update proxy.state health snapshot for use by proxy refresh subcommand.
 		// proxyStateMu serializes this with reload()'s state write to prevent
@@ -4886,8 +4885,9 @@ func provide(opts docopt.Opts) {
 			key := proxySettings.Key()
 			stableID := resolveProxyID(proxyState, key)
 			proxySettings.Index = stableID
-			tagProxySourceIfUnset(proxyState, key, proxySourceOf[key])
+			// register first: the prune keeps the tag of a registered proxy
 			connect.RegisterProxy(stableID, proxySettings.Address, key)
+			tagProxySourceIfUnset(proxyState, key, proxySourceOf[key])
 			fmt.Println(proxyStartupLine(proxySettings))
 		}
 
