@@ -281,7 +281,7 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 		}
 		if len(chosen) > 0 && len(kept) == 0 {
 			// No provider moves, but the tool can still be behind the release.
-			if cfg.ToolDigest == "" || isDowngrade(ToolVersion, cfg.Tag) || !isToolNewerThanRunning(cfg.Tag, cfg.ToolDigest) {
+			if cfg.ToolDigest == "" || !isDowngrade(cfg.Tag, ToolVersion) {
 				return nil
 			}
 			if dryRun {
@@ -294,7 +294,7 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 			}
 			defer os.RemoveAll(stageDir)
 			cfg.StageDir = stageDir
-			return selfUpdateToolFn(cfg)
+			return selfUpdateTool(cfg)
 		}
 		chosen = kept
 		if isDowngrade(ToolVersion, cfg.Tag) {
