@@ -27,6 +27,23 @@ func compareVersionTags(v1, v2 string) int {
 		case e2 == nil:
 			return -1
 		default:
+			if a, ok := rcNumber(p1); ok {
+				if b, ok := rcNumber(p2); ok {
+					if len(a) != len(b) {
+						if len(a) > len(b) {
+							return 1
+						}
+						return -1
+					}
+					if a > b {
+						return 1
+					}
+					if a < b {
+						return -1
+					}
+					continue
+				}
+			}
 			if p1 < p2 {
 				return -1
 			}
@@ -42,6 +59,21 @@ func compareVersionTags(v1, v2 string) int {
 		return 1
 	}
 	return 0
+}
+
+// rcNumber returns the numeric part of a numbered release candidate.
+func rcNumber(part string) (string, bool) {
+	if !strings.HasPrefix(part, "rc") || len(part) == 2 {
+		return "", false
+	}
+	n := part[2:]
+	for _, c := range n {
+		if c < '0' || c > '9' {
+			return "", false
+		}
+	}
+	n = strings.TrimLeft(n, "0")
+	return n, true
 }
 
 // sameReleaseVersion reports whether a binary's version stamp and a release
