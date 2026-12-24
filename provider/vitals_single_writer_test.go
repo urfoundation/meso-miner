@@ -64,7 +64,7 @@ func vitalsUnixes(entries []vitalsCoarseEntry) []int64 {
 	return out
 }
 
-// Finding 1: the exit flush must wait for a persist already in flight. The
+// The exit flush must wait for a persist already in flight. The
 // periodic persist drains the pending batch before appending, so a flush
 // that only looked at the pending queue returned at once and the following
 // os.Exit/exec discarded the in-flight write.
@@ -206,7 +206,7 @@ func TestVitalsExitFlushDoesNotWaitForAStalledLog(t *testing.T) {
 	}
 }
 
-// Finding 2: a successor that loaded before the parent's drain-period
+// A successor that loaded before the parent's drain-period
 // entries reached disk never saw them. On acquiring the writer lock it must
 // reload and merge the segments (dedup by timestamp) before writing.
 func TestVitalsSuccessorMergesParentDrainEntriesOnAcquire(t *testing.T) {
@@ -270,7 +270,7 @@ func TestVitalsSuccessorMergesParentDrainEntriesOnAcquire(t *testing.T) {
 	}
 }
 
-// Finding 3: per-pid segment names do not separate writers in different PID
+// Per-pid segment names do not separate writers in different PID
 // namespaces sharing a state directory - both can see the same pid and open
 // the same file. One lock holder writes plain numbered segments; the other
 // process writes nothing until it acquires the lock.
@@ -337,7 +337,7 @@ func TestVitalsSingleWriterPlainSegmentsSamePID(t *testing.T) {
 	}
 }
 
-// Finding 4: retention must enforce the bound strictly. The old prune
+// Retention must enforce the bound strictly. The old prune
 // exempted every recently touched foreign segment, so enough writers left
 // more segments than the bound indefinitely.
 func TestVitalsRetentionBoundIsStrict(t *testing.T) {
@@ -380,7 +380,7 @@ func (truncateFailSegmentFile) Truncate(int64) error {
 	return errors.New("simulated truncate failure")
 }
 
-// Finding 5: when rolling back a partial write fails, the retry must not
+// When rolling back a partial write fails, the retry must not
 // append after the fragment (it fuses and both entries are lost). The
 // recorder rotates to a fresh segment and retries there.
 func TestVitalsFailedTruncateRotatesToNewSegment(t *testing.T) {

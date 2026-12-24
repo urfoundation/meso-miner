@@ -82,7 +82,7 @@ var (
 	}
 	proxyDoctorPlatformNewStrategy = func(ctx context.Context) *connect.ClientStrategy {
 		// this command runs outside the provider, so the hello follows
-		// URNETWORK_TLS_HELLO and the Chrome default, as sn-status does
+		// URNETWORK_TLS_HELLO and the Chrome default
 		switch strings.ToLower(strings.TrimSpace(os.Getenv("URNETWORK_TLS_HELLO"))) {
 		case "go", "off", "0", "false", "no":
 			connect.SetTlsClientHelloChrome(false)

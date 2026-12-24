@@ -26,7 +26,7 @@ package connect
 // is itself spliced and fails, so a client whose clock skew kept the tag from
 // opening loses the tcp carrier and reaches the extender over its udp carriers.
 //
-// The kill switch is the sibling branch's ConnectSettings.TlsClientHelloFingerprint
+// The kill switch is ConnectSettings.TlsClientHelloFingerprint
 // set to "go", which drops the camouflaged variant back to the legacy Go-TLS
 // dial (P7).
 
