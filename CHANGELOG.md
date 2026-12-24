@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- `pion/sctp` is vendored in `sctp/` with a small slow-start fix for senders limited by the congestion window. See `sctp/URNETWORK.md`.
 - The Linux installer accepts `--system`. It runs the provider as a system service, as the same user, with permission to listen on TCP 443 for the extender.
 - `urnet-tools diag` shows the last 24 hours of provider vitals, can collect logs and a stuck bundle, and writes a share archive with secrets and ids replaced.
 - **The extender runs the camouflage role and can refill its directory from seed mirrors.** `urnet-tools set extender-camouflage on|off` (default on, splice off) and `set extender-seed-mirrors <url[@ip]>,...` (default none). The bundled borrowed-name list is empty, so no camouflage key is published yet. A seed refills the directory and does not by itself restore a blocked platform connection. A wrong host clock is corrected from the platform's answers.
