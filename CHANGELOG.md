@@ -31,6 +31,7 @@
 - `events.log` no longer holds a blank line after each entry.
 - `urnet-tools top` and `status` date the lifetime moved total. A total saved before this version shows `since before` the first start of this version.
 - API clients drop their idle pooled connections when the network path changes. Plain HTTP stays uncapped. HTTPS keeps the cap of two connections per host.
+- **A DoH lookup no longer follows a redirect to plain HTTP.** The DNS-over-HTTPS client followed an `https` to `http` redirect, which would send the query in clear text. It now returns the redirect response to the caller like the API clients.
 - **Usage history counts a returning proxy and a restart once.** A proxy that returned under a new display ID added its saved total again, and a restart whose proxies registered at different times could write a low first row and then count the saved totals again. History now follows each identity across churn, starts each row from the saved counter totals after a restart, and counts a draining HotSwap parent's bytes once.
 - **The release check after signing verifies the signature.** `scripts/post-tag-check.sh` checks it with the built-in public keys and compares SHA256SUMS with the release assets. The release workflow stops instead of replacing the files of a signed release.
 - `urnet-tools` retries a failed signature download, says when it verified a release signature, and tells a mirror operator why a 403 stops the update.
