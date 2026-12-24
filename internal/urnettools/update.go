@@ -24,6 +24,7 @@ import (
 // Test seams for the verification loop — package-level vars so tests can
 // override without touching production call sites.
 var (
+	updateDiscoverFn                = Discover
 	verifyDiscoverFn                = Discover
 	verifyRunningImageHandleFn      = runningImageHandle
 	verifyRunningImagePathFn        = runningImagePath
@@ -185,7 +186,7 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 	// older release. A tag taken from the release feed may not.
 	autoTag := cfg.Tag == "" && cfg.AssetURL == ""
 
-	providers := Discover()
+	providers := updateDiscoverFn()
 	var chosen []Provider
 	if all {
 		// --all means every provider on the box, no ambiguity. It conflicts

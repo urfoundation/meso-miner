@@ -98,8 +98,6 @@ func TestUpdateNeverReplacesPackageManagedBinary(t *testing.T) {
 	old := updateDiscoverFn
 	updateDiscoverFn = func() []Provider { return []Provider{{Unit: "urnetwork.service", Binary: binary, Version: "v1"}} }
 	t.Cleanup(func() { updateDiscoverFn = old })
-	t.Setenv(urnetUpdateReexecEnv, "")
-	t.Setenv(urnetUpdatePinnedEnv, "")
 
 	oldAPI := repoAPIBase
 	repoAPIBase = "http://127.0.0.1:1/unreachable"
