@@ -14,6 +14,7 @@
 - `events.log` no longer holds a blank line after each entry.
 - `urnet-tools top` and `status` date the lifetime moved total. A total saved before this version shows `since before` the first start of this version.
 - API clients drop their idle pooled connections when the network path changes. Plain HTTP stays uncapped. HTTPS keeps the cap of two connections per host.
+- **Usage history counts a returning proxy and a restart once.** A proxy that returned under a new display ID added its saved total again, and a restart whose proxies registered at different times could write a low first row and then count the saved totals again. History now follows each identity across churn, starts each row from the saved counter totals after a restart, and counts a draining HotSwap parent's bytes once.
 - Release assets include SHA256SUMS for offline signing. `urnet-tools` updates check the signature when a release has one. A missing signature only warns, so an attacker can delete it and force digest-only verification. The installers and the Docker update scripts do not check it.
 - The extender's saved pacing record keeps what the platform accepted and refused, so after a restart the port status reports the platform's answer. A record saved by an older version shows its bound ports as not checked since restart.
 
