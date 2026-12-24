@@ -133,6 +133,7 @@ func cmdUninstall(args []string, force, dryRun bool) error {
 	if err := cleanupLifecycleFn(p); err != nil {
 		return fmt.Errorf("uninstall %s: lifecycle cleanup failed: %w; nothing was removed", providerLabel(p), err)
 	}
+	removeRootSystemService(p)
 	// Only remove paths that look like real install paths — never "/" or
 	// a bare relative path.
 	// Both guards clean the path so "/" and "/./" are caught identically.
