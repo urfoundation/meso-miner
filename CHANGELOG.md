@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- The per-source TCP and UDP flow limit is enforced when a new flow is admitted, and an evicted flow leaves the live flow count.
+- The control socket directory is secured before the socket is bound.
 - `proxy.state` says why a proxy is not running. Pressure and thrash lines are kept in the important log.
 - The provider keeps the client limit close totals in the important log.
 - `events.log` no longer holds a blank line after each entry.
