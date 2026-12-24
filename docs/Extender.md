@@ -48,7 +48,7 @@ urnet-tools extender enable     # back on
 For it to work the host needs:
 
 1. **Inbound TCP 443 that reaches the provider.** This is the one required port. If a web server (caddy, nginx, apache) holds it, the extender cannot be listed until you free or move that service.
-2. **Permission to use TCP 443.** On Linux, a non-root provider can use the host-wide sysctl route or `cap_net_bind_service` on the binary. The sysctl route lets any local user bind ports 443 and above.
+2. **Permission to use TCP 443.** On Linux, a non-root provider can use the host-wide sysctl route or `cap_net_bind_service` on the binary. The sysctl route lets any local user bind ports 443 and above. On a systemd host with sudo, the interactive installer offers a system service that grants `cap_net_bind_service` at every start, so an update keeps it. Where that service cannot work (OpenRC, no systemd init or no sudo), the installer may offer the file capability on an interactive terminal instead.
 3. **A public IPv4 address**, and for IPv6 a public IPv6 address with a working route out.
 
 UDP 443 and UDP 4053 are optional. UDP 53 is also optional. On Linux, setup can lower the bind threshold with explicit opt-in. Manage its firewall rule yourself. Without UDP carriers the host is still listed over TCP.
