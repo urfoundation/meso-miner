@@ -181,6 +181,10 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 		}
 	}
 
+	// A tag the operator named, or an exact asset by --url, may go back to an
+	// older release. A tag taken from the release feed may not.
+	autoTag := cfg.Tag == "" && cfg.AssetURL == ""
+
 	providers := Discover()
 	var chosen []Provider
 	if all {
@@ -250,6 +254,25 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 			cfg.ToolDigest = digestForAsset(rel.Assets, cfg.ToolAsset)
 		} else {
 			fmt.Printf("tool self-update skipped (explicit --digest, no asset list)\n")
+		}
+	}
+
+	if autoTag {
+		var kept []Provider
+		for _, p := range chosen {
+			if isDowngrade(p.Version, cfg.Tag) {
+				fmt.Printf("provider %s: not updated, it runs %s, which is newer than the latest release %s (to go back: update --tag %s)\n", providerLabel(p), p.Version, cfg.Tag, cfg.Tag)
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if len(chosen) > 0 && len(kept) == 0 {
+			return nil
+		}
+		chosen = kept
+		if isDowngrade(ToolVersion, cfg.Tag) {
+			fmt.Printf("tool self-update skipped (%s is newer than the latest release %s)\n", ToolVersion, cfg.Tag)
+			cfg.ToolDigest = ""
 		}
 	}
 
@@ -438,6 +461,7 @@ func cmdSelfUpdate(args []string, force, dryRun bool) error {
 	}
 
 	cfg.ToolPinnedByURL = cfg.ToolAssetURL != "" && cfg.Tag == ""
+	autoTag := cfg.Tag == "" && cfg.ToolAssetURL == ""
 
 	// Resolve the release + tool asset digest.
 	var rel *releaseInfo
@@ -454,6 +478,10 @@ func cmdSelfUpdate(args []string, force, dryRun bool) error {
 		if err != nil {
 			return err
 		}
+	}
+	if autoTag && isDowngrade(ToolVersion, cfg.Tag) {
+		fmt.Printf("not updated: %s is newer than the latest release %s (to go back: self-update --tag %s)\n", ToolVersion, cfg.Tag, cfg.Tag)
+		return nil
 	}
 	toolAsset, terr := runningToolAssetName()
 	if terr != nil {
