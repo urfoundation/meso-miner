@@ -33,6 +33,8 @@ tag=vtest
 operation=update
 has_systemd=1
 has_openrc=0
+system_service=0
+system_unit_ours() { return 1; }
 arch=amd64
 api_base=mock
 urnet_dl_base=mock

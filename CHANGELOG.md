@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- The Linux installer accepts `--system`. It runs the provider as a system service, as the same user, with permission to listen on TCP 443 for the extender.
 - `urnet-tools diag` shows the last 24 hours of provider vitals, can collect logs and a stuck bundle, and writes a share archive with secrets and ids replaced.
 - **The extender runs the camouflage role and can refill its directory from seed mirrors.** `urnet-tools set extender-camouflage on|off` (default on, splice off) and `set extender-seed-mirrors <url[@ip]>,...` (default none). The bundled borrowed-name list is empty, so no camouflage key is published yet. A seed refills the directory and does not by itself restore a blocked platform connection. A wrong host clock is corrected from the platform's answers.
 - **The extender asks the home router to forward its ports** by PCP, NAT-PMP or UPnP IGD, for TCP 443, UDP 443 and UDP 4053. The mappings follow the carriers that are bound. `urnet-tools extender status` shows a `Port mapping` row. It is on by default. `URNETWORK_PORT_MAPPING=0` or `provider provide --no-port-mapping` turns it off. The direct slot rule is unchanged.

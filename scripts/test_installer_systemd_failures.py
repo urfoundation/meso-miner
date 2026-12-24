@@ -34,6 +34,7 @@ install_path="$ROOT"
 update_timer_oncalendar=daily
 sanitize_restart_dropins() { :; }
 ensure_extender_cap() { :; }
+want_system_service() { return 1; }
 id() { case "$1" in -un) printf '%s\n' "$UNIT_USER";; *) printf '%s\n' "$UNIT_UID";; esac; }
 pr_info() { printf 'INFO: %s\n' "$*"; }
 pr_warn() { printf 'WARN: %s\n' "$*"; }
