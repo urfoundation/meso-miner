@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise installer preflight offline."""
+"""Exercise installer preflight and systemd backup failures offline."""
 import io
 import json
 import os
@@ -33,8 +33,6 @@ tag=vtest
 operation=update
 has_systemd=1
 has_openrc=0
-system_service=0
-system_unit_ours() { return 1; }
 arch=amd64
 api_base=mock
 urnet_dl_base=mock
@@ -54,13 +52,7 @@ network_fetch() { printf '{}'; }
 release_lists_asset() { return 0; }
 get_asset_digest_from_api_response() { :; }
 systemctl() { printf '%s\n' "$*" >> "$ROOT/systemctl-calls"; }
-stop_systemd_units() {
-    [ -s "$bin_program" ] && [ ! -e "$tarball" ] && [ ! -e "$workdir/windows" ] &&
-        [ ! -e "$workdir/linux/arm" ] || exit 9
-    if [ -f "$workdir/urnet-tools" ]; then echo tool >> "$ROOT/log"; fi
-    echo ready >> "$ROOT/log"
-    exit 0
-}
+stop_systemd_units() { systemctl --user stop urnetwork.service; systemd_units_stopped=1; }
 sanitize_restart_dropins() { :; }
 ensure_extender_cap() { :; }
 report_extender_port() { :; }
@@ -126,6 +118,13 @@ tar() {
     elif [ "$FAILURE" = corrupt ]; then return 1
     fi
     command tar "$@"
+}
+install_systemd_units() {
+    [ -s "$bin_program" ] && [ ! -e "$tarball" ] && [ ! -e "$workdir/windows" ] &&
+        [ ! -e "$workdir/linux/arm" ] || exit 9
+    if [ -f "$workdir/urnet-tools" ]; then echo tool >> "$ROOT/log"; fi
+    echo ready >> "$ROOT/log"
+    exit 0
 }
 do_install
 """
@@ -217,6 +216,38 @@ selected_members freebsd/amd64 1
         for name in ("Mac", "FreeBSD", "OpenBSD"):
             other = INSTALLER.with_name(f"Provider_Install_{name}.sh")
             self.assertEqual(preflight(INSTALLER.read_text()), preflight(other.read_text()))
+
+
+class UnitBackupEndToEnd(unittest.TestCase):
+    def test_failed_backup_does_not_replace_binary_or_unit(self):
+        script = INSTALLER.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "install/bin").mkdir(parents=True)
+            (root / "units").mkdir()
+            binary = root / "install/bin/urnetwork"
+            unit = root / "units/urnetwork.service"
+            binary.write_text("old binary")
+            unit.write_text("[Service]\nType=simple\n")
+            (root / "units/urnetwork.service.old").write_text("stale backup")
+            harness = BASE + preflight(script) + r'''
+download_asset() { printf payload > "$2"; }
+release_bytes() { echo 1; }
+selected_members() { echo "10 linux/amd64/provider"; }
+tar() { workdir=$4; mkdir -p "$workdir/linux/amd64"; printf 'new binary' > "$workdir/linux/amd64/provider"; }
+cp() {
+    case "$*" in *"$systemd_service "*"$systemd_service.backup."*) printf 'injected unit copy failure\n' >&2; return 1;; esac
+    command cp "$@"
+}
+''' + function(script, "install_systemd_units") + "\n" + function(script, "do_install") + "\ndo_install\n"
+            result = subprocess.run(["sh", "-c", harness], env=dict(os.environ, ROOT=tmp), text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Could not back up the previous systemd unit", result.stdout)
+            self.assertIn("cp -p '" + str(unit) + "' '" + str(unit) + ".old'", result.stdout)
+            self.assertEqual(binary.read_text(), "old binary", result.stdout + result.stderr)
+            self.assertEqual(unit.read_text(), "[Service]\nType=simple\n")
+            self.assertFalse((root / "systemctl-calls").exists())
+            self.assertEqual((root / "units/urnetwork.service.old").read_text(), "stale backup")
 
 
 if __name__ == "__main__":

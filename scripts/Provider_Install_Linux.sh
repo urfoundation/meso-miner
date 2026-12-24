@@ -1861,20 +1861,23 @@ remove_tool_links ()
 
 install_systemd_units ()
 {
-    start="$systemd_units_stopped"
+    if [ "${1:-}" = prepare ]; then
+    mkdir -p "$systemd_userdir" || {
+        pr_err "Could not create the systemd user directory; the binary and unit remain unchanged. Run: mkdir -p '%s'" "$systemd_userdir"
+        exit 1
+    }
+    unit_backup_made=0
+    unit_changed=1
     if want_system_service; then
-        # setup_system_service starts the system service in its place
-        start=0
+        # the system service runs the provider: no user unit to prepare
+        unit_changed=0
+        return
     fi
-
-    sanitize_restart_dropins
-
-    mkdir -p "$systemd_userdir"
-
-    # the system service runs the provider: no user unit to write
-    if ! want_system_service; then
-    pr_info "Installing urnetwork.service in %s" "$systemd_service"
-    cat > "$systemd_service" <<EOF
+    unit_candidate=$(mktemp "$systemd_service.new.XXXXXXXX") || {
+        pr_err "Could not create a temporary systemd unit; existing unit was not replaced. Check permissions with: ls -ld '%s'" "$systemd_userdir"
+        exit 1
+    }
+    cat > "$unit_candidate" <<EOF
 [Unit]
 Description=URnetwork Provider
 
@@ -1892,6 +1895,61 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
+    if [ -f "$systemd_service" ] && cmp -s "$systemd_service" "$unit_candidate"; then
+        rm -f "$unit_candidate"
+        unit_changed=0
+    else
+        if [ -f "$systemd_service" ]; then
+            unit_backup_tmp=$(mktemp "$systemd_service.backup.XXXXXXXX") || {
+                pr_err "Could not create a temporary unit backup; the existing unit remains in place. Check permissions with: ls -ld '%s'" "$systemd_userdir"
+                rm -f "$unit_candidate"
+                exit 1
+            }
+            if ! cp -p "$systemd_service" "$unit_backup_tmp"; then
+                pr_err "Could not back up the previous systemd unit; it remains in place. Run: cp -p '%s' '%s'" "$systemd_service" "$systemd_service.old"
+                pr_err "The provider binary and systemd unit remain unchanged."
+                rm -f "$unit_candidate" "$unit_backup_tmp"
+                exit 1
+            fi
+            if ! mv -f "$unit_backup_tmp" "$systemd_service.old"; then
+                pr_err "Could not install the unit backup; the existing unit remains in place. Run: mv -f '%s' '%s'" "$unit_backup_tmp" "$systemd_service.old"
+                rm -f "$unit_candidate"
+                exit 1
+            fi
+            unit_backup_made=1
+        fi
+        if ! chmod 644 "$unit_candidate"; then
+            pr_err "Could not set the new systemd unit permissions. Run: chmod 644 '%s'" "$unit_candidate"
+            exit 1
+        fi
+    fi
+    return
+    fi
+
+    start="$systemd_units_stopped"
+    if want_system_service; then
+        # setup_system_service starts the system service in its place
+        start=0
+    fi
+    sanitize_restart_dropins
+    if want_system_service; then
+        unit_changed=0
+    else
+        pr_info "Installing urnetwork.service in %s" "$systemd_service"
+    fi
+    if [ "$unit_changed" -eq 1 ]; then
+        if [ -e "$systemd_service" ]; then
+            if ! mv -f "$unit_candidate" "$systemd_service"; then
+                pr_err "Could not install the new systemd unit. Run: mv -f '%s' '%s'" "$unit_candidate" "$systemd_service"
+                exit 1
+            fi
+        else
+            if ! cp "$unit_candidate" "$systemd_service"; then
+                pr_err "Could not install the new systemd unit. Run: cp '%s' '%s'" "$unit_candidate" "$systemd_service"
+                exit 1
+            fi
+            rm -f "$unit_candidate"
+        fi
     fi
     
     pr_info "Installing urnetwork-update.service in %s" "$systemd_update_service"
@@ -1953,9 +2011,30 @@ EOF
         if ! systemctl --user start urnetwork.service; then
             pr_err "Failed to restart urnetwork.service after update. The new binary and unit files are installed; the service start command failed. Retry with: systemctl --user daemon-reload && systemctl --user start urnetwork.service"
             if [ -f "$install_path/bin/urnetwork.old" ]; then
+                restored_unit=0
+                if [ "$unit_backup_made" -eq 1 ] && [ -f "$systemd_service.old" ]; then
+                    if mv -f "$systemd_service.old" "$systemd_service"; then
+                        restored_unit=1
+                    else
+                        pr_err "Could not restore this run's unit backup. Run: mv -f '%s' '%s'" "$systemd_service.old" "$systemd_service"
+                    fi
+                else
+                    pr_err "No usable systemd unit backup was made by this run; the new Type=notify unit remains in place. Edit it to restore the previous settings with: systemctl --user edit --full urnetwork.service"
+                fi
                 if ${SUDO:-} mv -f "$install_path/bin/urnetwork.old" "$install_path/bin/urnetwork" 2>/dev/null; then
-                    ensure_extender_cap "$install_path/bin/urnetwork" || { pr_err "Could not verify provider file capabilities; update stopped"; exit 1; }
-                    pr_err "Restored previous binary after service restart failure"
+                    ensure_extender_cap "$install_path/bin/urnetwork" || {
+                        if [ "$restored_unit" -eq 1 ]; then
+                            pr_err "Could not verify provider file capabilities; update stopped. Previous binary and systemd unit were restored but service is stopped."
+                        else
+                            pr_err "Could not verify provider file capabilities; update stopped. Previous binary was restored (new unit remains in place) but service is stopped."
+                        fi
+                        exit 1
+                    }
+                    if [ "$restored_unit" -eq 1 ]; then
+                        pr_err "Restored previous binary and systemd unit after service restart failure"
+                    else
+                        pr_err "Restored previous binary after service restart failure; previous systemd unit was not restored and the new unit remains in place"
+                    fi
                     if ! systemctl --user daemon-reload; then
                         pr_err "Reload after restoring the binary failed; the previous binary is installed but its service has not been restarted. Run: systemctl --user daemon-reload && systemctl --user start urnetwork.service"
                     elif ! systemctl --user start urnetwork.service; then
@@ -1974,6 +2053,11 @@ EOF
             exit 1
         fi
         ${SUDO:-} rm -f "$install_path/bin/urnetwork.old" 2>/dev/null || true
+        if [ "$unit_backup_made" -eq 1 ]; then
+            rm -f "$systemd_service.old" 2>/dev/null || true
+        fi
+    elif [ "$unit_backup_made" -eq 1 ]; then
+        rm -f "$systemd_service.old" 2>/dev/null || true
     fi
 }
 
@@ -3389,6 +3473,7 @@ do_install ()
     fi
 
     if [ "$has_systemd" -eq 1 ]; then
+        install_systemd_units prepare
         stop_systemd_units
     fi
 
