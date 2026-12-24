@@ -585,7 +585,7 @@ EOF
         stop)
             echo "ExecStart=$2 --no-block stop urnetwork.service"
             ;;
-        enable | disable)
+        disable | enable)
             echo "ExecStart=$2 $1 urnetwork.service"
             ;;
         uninstall)
