@@ -1,5 +1,6 @@
 ## [Unreleased]
 
+- The provider keeps the client limit close totals in the important log.
 - `events.log` no longer holds a blank line after each entry.
 - `urnet-tools top` and `status` date the lifetime moved total. A total saved before this version shows `since before` the first start of this version.
 - API clients drop their idle pooled connections when the network path changes. Plain HTTP stays uncapped. HTTPS keeps the cap of two connections per host.
