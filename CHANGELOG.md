@@ -2,6 +2,7 @@
 
 - **The installer keeps a backup of the systemd unit while it updates.** The new unit is prepared and the old one backed up before the binary is swapped. A failed restart restores both.
 
+- Plain HTTP API requests follow the configured proxy. Extender and VLESS routes accept HTTPS only, and a redirect from `https` to `http` is not followed. Upgrade if your API URL is `http://`.
 - `pion/sctp` is vendored in `sctp/` with a small slow-start fix for senders limited by the congestion window. See `sctp/URNETWORK.md`.
 - The Linux installer accepts `--system`. It runs the provider as a system service, as the same user, with permission to listen on TCP 443 for the extender.
 - `urnet-tools diag` shows the last 24 hours of provider vitals, can collect logs and a stuck bundle, and writes a share archive with secrets and ids replaced.
