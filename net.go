@@ -91,11 +91,14 @@ func lookupProxyTarget(ctx context.Context, host string) (string, bool) {
 	defer resolveCancel()
 
 	// Try the shared DohCache first (if one is registered).
+	cacheFailed := false
 	sharedDohCacheMu.Lock()
 	c := sharedDohCacheVal
 	sharedDohCacheMu.Unlock()
 	if c != nil {
-		addrs := c.Query(resolveCtx, "A", host)
+		addrs, authoritative := c.QueryResult(resolveCtx, "A", host)
+		// neither DoH nor the cache's own plain DNS answered
+		cacheFailed = !authoritative && len(addrs) == 0 && c.settings.DnsResolverSettings.EnableRemoteDoh
 		if len(addrs) > 0 {
 			ips := make([]string, len(addrs))
 			for i, a := range addrs {
@@ -142,6 +145,9 @@ func lookupProxyTarget(ctx context.Context, host string) (string, bool) {
 		}
 		if len(ips) == 0 {
 			return nil, fmt.Errorf("dns: no addresses for %s", host)
+		}
+		if cacheFailed {
+			recordDohPlainFallback(c.log)
 		}
 		all := make([]string, len(ips))
 		for i, a := range ips {
@@ -727,7 +733,18 @@ func proxyAuthorityStart(text string, end int, stats *proxyRedactStats) int {
 	if start := proxySchemeTokenStart(text, end, stats); 0 <= start {
 		return start
 	}
-	return proxyCredentialStart(text, end, stats)
+	start := proxyCredentialStart(text, end, stats)
+	// A scan that stopped at its bound is still inside the credential. Take
+	// the whole word, so no part of a long credential is left behind. The
+	// bytes walked here are removed, so the pass stays linear.
+	if 0 < start && end-start == proxyCredentialScanLimit && proxyCredentialByte(text[start-1]) {
+		word := strings.LastIndexAny(text[:start], " \t\r\n") + 1
+		if scheme := strings.Index(text[word:end], "://"); 0 <= scheme {
+			return word + scheme + 3
+		}
+		return word
+	}
+	return start
 }
 
 // proxySchemeTokenStart is where the credential begins when the token holding it

@@ -17,6 +17,8 @@ def function(name):
     script = INSTALLER.read_text()
     marker = name + ("() {\n" if name == "firewall_hint" else " ()\n{\n")
     start = script.index(marker)
+    if name == "do_optimize":
+        return script[start:script.index("\ndo_session ()\n{\n", start)]
     if name == "openrc_finalize_root_paths":
         return script[start:script.index("\n# install_openrc_units:", start)]
     return script[start:script.index("\n}\n", start) + 3]
@@ -427,6 +429,379 @@ loginctl() { [ "$1" != show-user ] || printf "yes\\n"; }
         result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
         self.assertEqual(result.returncode, 0)
         self.assertIn("already enabled", result.stdout)
+
+    def _run_logo(self, columns, force=False, use_tty=True):
+        env = os.environ.copy()
+        env["COLUMNS"] = columns
+        env["FORCE"] = "1" if force else "0"
+        script = '\n'.join((function("install_logo"),
+                           function("install_logo_columns"),
+                           "install_logo"))
+        if not use_tty:
+            result = subprocess.run(["sh", "-c", script], env=env, text=True,
+                                    capture_output=True)
+            return result.stdout
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, int(columns), 0, 0))
+        proc = subprocess.Popen(["sh", "-c", script], stdout=slave, stderr=slave,
+                                stdin=subprocess.DEVNULL, env=env)
+        os.close(slave)
+        chunks = []
+        while True:
+            try:
+                data = os.read(master, 4096)
+                if not data:
+                    break
+                chunks.append(data)
+            except OSError:
+                break
+        proc.wait()
+        os.close(master)
+        return b"".join(chunks).decode(errors="replace").replace("\r\n", "\n")
+
+    def test_logo_printed_on_a_wide_terminal(self):
+        out = self._run_logo("120")
+        self.assertIn("\u2597\u259f\u2588\u2588\u2588\u2584", out)
+        self.assertNotIn("\x1b[", out, "the wordmark carries no color codes")
+        rows = [line for line in out.splitlines() if line.strip()]
+        self.assertEqual(len(rows), 6, f"wordmark rows: {rows}")
+
+    def test_logo_hidden_below_its_width(self):
+        out = self._run_logo("81")
+        self.assertNotIn("\u2588", out)
+
+    def test_logo_hidden_when_unattended(self):
+        out = self._run_logo("120", force=True)
+        self.assertNotIn("\u2588", out)
+
+    def test_logo_hidden_when_output_is_piped(self):
+        out = self._run_logo("120", use_tty=False)
+        self.assertNotIn("\u2588", out)
+
+    def _run_optimize_harness(self, tmp, env_vars=None):
+        if env_vars is None:
+            env_vars = {}
+        stub_bin = Path(tmp) / "stub_bin"
+        stub_bin.mkdir(exist_ok=True)
+        pkg_log = Path(tmp) / "pkg_mgr.log"
+        for name in ("pacman", "apt-get", "dnf", "apk", "zypper"):
+            stub = stub_bin / name
+            stub.write_text(f'''#!/bin/sh
+printf '%s %s\\n' "$(basename "$0")" "$*" >> "{pkg_log}"
+exit 0
+''')
+            stub.chmod(0o755)
+
+        getent_stub = stub_bin / "getent"
+        getent_stub.write_text(f'''#!/bin/sh
+user="${{2:-alice}}"
+printf '%s:x:1000:1000::{tmp}:/bin/sh\\n' "$user"
+''')
+        getent_stub.chmod(0o755)
+
+        logname_stub = stub_bin / "logname"
+        logname_stub.write_text('''#!/bin/sh
+printf 'alice\n'
+''')
+        logname_stub.chmod(0o755)
+
+        opt_args = env_vars.get("OPTIMIZE_ARGS", "-y")
+        harness = '''
+TEST_HOME="$1"
+actual_user=alice; actual_home="$1"; SUDO_USER=alice
+has_openrc=0; has_systemd=1; is_container=0
+id() { if [ "${1:-}" = "-u" ]; then printf "0\\n"; else printf "alice\\n"; fi; }
+pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_err() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+confirm_restart() { actual_user=alice; actual_home="$TEST_HOME"; }
+installer_apply_immediate_sysctls() { actual_user=alice; actual_home="$TEST_HOME"; }
+detect_mem_limit_mib() { printf "1024\\n"; }
+modprobe() { return 0; }
+swapon() { if [ "${ZRAM_OK:-1}" = "1" ]; then printf "/dev/zram0 partition\\n"; fi; }
+setup_zram_manual() { return 1; }
+installer_apply_sysctl_config() { if [ "${SYSCTL_OK:-1}" = "1" ]; then return 0; else return 1; fi; }
+systemctl() { return 0; }
+installer_enable_linger() { return 0; }
+dd() { printf "100 MB/s\\n"; }
+sudo() { return 0; }
+chown() { return 0; }
+mkdir -p "$actual_home/.config/systemd/user/urnetwork.service.d"
+''' + function("do_optimize") + f'\ndo_optimize {opt_args}\n'
+        env = {
+            "PATH": str(stub_bin) + os.pathsep + os.environ["PATH"],
+            "HOME": tmp,
+            "TEST_HOME": tmp,
+            "MODULES_LOAD_DIR": tmp + "/modules",
+            "SYSCTL_CONF": tmp + "/sysctl.conf",
+            "PKG_MGR_LOG": str(pkg_log),
+        }
+        env.update(env_vars)
+        return subprocess.run(["sh", "-c", harness, "sh", tmp], env=env, text=True, capture_output=True)
+
+    def test_optimizer_reports_partial_success_and_retry_on_sysctl_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"SYSCTL_OK": "0", "ZRAM_OK": "1"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Optimization completed with partial success", result.stdout)
+            self.assertIn("Persistent sysctl", result.stdout)
+            self.assertIn("sudo sysctl -p", result.stdout)
+            self.assertNotIn("Optimization applied successfully.", result.stdout)
+
+    def test_optimizer_reports_partial_success_and_retry_on_zram_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"SYSCTL_OK": "1", "ZRAM_OK": "0"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Optimization completed with partial success", result.stdout)
+            self.assertIn("ZRAM auto-enable", result.stdout)
+            self.assertIn("sudo systemctl restart zramswap", result.stdout)
+            self.assertNotIn("Optimization applied successfully.", result.stdout)
+
+    def test_optimizer_reports_success_when_all_succeed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"SYSCTL_OK": "1", "ZRAM_OK": "1"})
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("Optimization applied successfully.", result.stdout)
+            self.assertNotIn("Optimization completed with partial success", result.stdout)
+
+    def test_optimizer_harness_safety_and_hygiene(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sentinel_files = [
+                Path("/etc/systemd/zram-generator.conf"),
+                Path("/etc/default/zramswap"),
+                Path("/etc/modules-load.d/urnetwork.conf"),
+                Path("/etc/sysctl.d/99-urnetwork.conf"),
+            ]
+            before_mtimes = {p: p.stat().st_mtime for p in sentinel_files if p.exists()}
+            before_exists = {p: p.exists() for p in sentinel_files}
+
+            result = self._run_optimize_harness(
+                tmp,
+                {"SYSCTL_OK": "1", "ZRAM_OK": "1", "OPTIMIZE_ARGS": ""}
+            )
+            self.assertEqual(result.returncode, 0, f"Harness failed:\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
+            self.assertIn("Optimization applied successfully.", result.stdout)
+
+            # Assert no package manager was called with a mutating verb
+            pkg_log = Path(tmp) / "pkg_mgr.log"
+            mutating_verbs = {"install", "update", "upgrade", "remove", "purge", "-S", "-Sy", "-Syu", "-R", "add", "del"}
+            if pkg_log.exists():
+                for line in pkg_log.read_text().splitlines():
+                    tokens = set(line.split())
+                    intersect = tokens.intersection(mutating_verbs)
+                    self.assertFalse(intersect, f"Mutating verb {intersect} called on package manager stub: {line}")
+
+            # Assert no sentinel files outside temp dir were created or modified
+            for p in sentinel_files:
+                self.assertEqual(p.exists(), before_exists[p], f"File outside temp dir was created/deleted: {p}")
+                if p.exists():
+                    self.assertEqual(p.stat().st_mtime, before_mtimes[p], f"File outside temp dir was modified: {p}")
+
+            # Assert home directory used was inside the temporary directory
+            self.assertTrue((Path(tmp) / ".config").exists(), "Expected .config directory inside temp HOME")
+
+    def test_optimizer_reports_failure_on_active_service_restart_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = '''
+FORCE=1
+actual_user=alice; actual_home="$1"; SUDO_USER=alice
+has_openrc=0; has_systemd=1; is_container=0
+id() { if [ "${1:-}" = "-u" ]; then printf "0\\n"; else printf "alice\\n"; fi; }
+pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_err() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+confirm_restart() { :; }
+installer_apply_immediate_sysctls() { :; }
+detect_mem_limit_mib() { printf "1024\\n"; }
+modprobe() { return 0; }
+swapon() { printf "/dev/zram0 partition\\n"; }
+setup_zram_manual() { return 1; }
+installer_apply_sysctl_config() { return 0; }
+installer_enable_linger() { return 0; }
+dd() { printf "100 MB/s\\n"; }
+getent() { printf "alice:x:1000:1000::%s:/bin/sh\\n" "$actual_home"; }
+logname() { printf "alice\\n"; }
+sudo() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -u) shift 2 ;;
+            *=* ) shift ;;
+            *) break ;;
+        esac
+    done
+    "$@"
+}
+systemctl() {
+    case "$*" in
+        *"is-active"*) return 0 ;;
+        *"restart"*) printf 'Failed to restart urnetwork.service: unit failed\\n' >&2; return 1 ;;
+        *) return 0 ;;
+    esac
+}
+''' + function("do_optimize") + '\ndo_optimize -y\n'
+            env = {
+                "PATH": os.environ["PATH"],
+                "MODULES_LOAD_DIR": tmp + "/modules",
+                "SYSCTL_CONF": tmp + "/sysctl.conf",
+            }
+            res = subprocess.run(["sh", "-c", harness, "sh", tmp], env=env, text=True, capture_output=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Optimization completed with partial success", res.stdout)
+            self.assertIn("Service restart (systemd)", res.stdout)
+            self.assertIn("systemctl --user restart urnetwork.service", res.stdout)
+            self.assertNotIn("Optimization applied successfully.", res.stdout)
+
+    def test_optimizer_reports_failure_on_immediate_sysctl_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = '''
+FORCE=1
+actual_user=alice; actual_home="$1"; SUDO_USER=alice
+has_openrc=0; has_systemd=1; is_container=0
+id() { if [ "${1:-}" = "-u" ]; then printf "0\\n"; else printf "alice\\n"; fi; }
+pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_err() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+confirm_restart() { :; }
+detect_mem_limit_mib() { printf "1024\\n"; }
+modprobe() { return 0; }
+swapon() { printf "/dev/zram0 partition\\n"; }
+setup_zram_manual() { return 1; }
+installer_apply_sysctl_config() { return 0; }
+installer_enable_linger() { return 0; }
+dd() { printf "100 MB/s\\n"; }
+getent() { printf "alice:x:1000:1000::%s:/bin/sh\\n" "$actual_home"; }
+logname() { printf "alice\\n"; }
+sudo() { return 0; }
+systemctl() { return 0; }
+sysctl() {
+    if [ "$1" = "-w" ]; then
+        printf 'sysctl denied %s\\n' "$2" >&2
+        return 1
+    fi
+    return 0
+}
+''' + function("installer_apply_immediate_sysctls") + function("do_optimize") + '\ndo_optimize -y\n'
+            env = {
+                "PATH": os.environ["PATH"],
+                "MODULES_LOAD_DIR": tmp + "/modules",
+                "SYSCTL_CONF": tmp + "/sysctl.conf",
+            }
+            res = subprocess.run(["sh", "-c", harness, "sh", tmp], env=env, text=True, capture_output=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Optimization completed with partial success", res.stdout)
+            self.assertIn("Immediate kernel setting", res.stdout)
+            self.assertIn("sudo sysctl -w", res.stdout)
+            self.assertNotIn("Optimization applied successfully.", res.stdout)
+
+    def test_optimizer_reports_failure_on_dropin_write_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = '''
+FORCE=1
+actual_user=alice; actual_home="$1"; SUDO_USER=alice
+has_openrc=0; has_systemd=1; is_container=0
+id() { if [ "${1:-}" = "-u" ]; then printf "0\\n"; else printf "alice\\n"; fi; }
+pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_err() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+confirm_restart() { :; }
+installer_apply_immediate_sysctls() { :; }
+detect_mem_limit_mib() { printf "1024\\n"; }
+modprobe() { return 0; }
+swapon() { printf "/dev/zram0 partition\\n"; }
+setup_zram_manual() { return 1; }
+installer_apply_sysctl_config() { return 0; }
+installer_enable_linger() { return 0; }
+dd() { printf "100 MB/s\\n"; }
+getent() { printf "alice:x:1000:1000::%s:/bin/sh\\n" "$actual_home"; }
+logname() { printf "alice\\n"; }
+sudo() { return 0; }
+systemctl() { return 0; }
+chown() {
+    case "$*" in
+        *"override.conf"*) printf 'chown: operation not permitted\\n' >&2; return 1 ;;
+        *) return 0 ;;
+    esac
+}
+''' + function("do_optimize") + '\ndo_optimize -y\n'
+            env = {
+                "PATH": os.environ["PATH"],
+                "MODULES_LOAD_DIR": tmp + "/modules",
+                "SYSCTL_CONF": tmp + "/sysctl.conf",
+            }
+            res = subprocess.run(["sh", "-c", harness, "sh", tmp], env=env, text=True, capture_output=True)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("Optimization completed with partial success", res.stdout)
+            self.assertIn("File descriptor limit", res.stdout)
+            self.assertIn("sudo chown", res.stdout)
+            self.assertNotIn("Optimization applied successfully.", res.stdout)
+
+    def test_optimizer_updates_the_system_unit_dropin_when_its_unit_is_ours(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sysdir = root / "etc/systemd/system"
+            sysdir.mkdir(parents=True)
+            (sysdir / "urnetwork.service").write_text(
+                "# Installed by urnet-tools --system. Remove with: urnet-tools uninstall\n"
+                "[Service]\nUser=alice\n"
+            )
+            harness = '''
+FORCE=1
+actual_user=alice; SUDO_USER=alice
+has_openrc=0; has_systemd=1; is_container=0
+system_unit_dir="$ROOT/etc/systemd/system"
+system_service_file="$system_unit_dir/urnetwork.service"
+system_unit_marker="# Installed by urnet-tools --system"
+id() { case "${1:-}" in -u) printf "0\\n" ;; -un) printf "root\\n" ;; esac; }
+pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+pr_err() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
+confirm_restart() { :; }
+installer_apply_immediate_sysctls() { :; }
+detect_mem_limit_mib() { printf "1024\\n"; }
+modprobe() { return 0; }
+swapon() { printf "/dev/zram0 partition\\n"; }
+setup_zram_manual() { return 1; }
+installer_apply_sysctl_config() { return 0; }
+installer_enable_linger() { return 0; }
+dd() { printf "100 MB/s\\n"; }
+getent() { printf "alice:x:1000:1000::%s:/bin/sh\\n" "$ROOT/home"; }
+logname() { printf "alice\\n"; }
+sudo() { printf "%s\\n" "$*" >> "$ROOT/sudo-calls"; "$@"; }
+chown() { printf "%s\\n" "$*" >> "$ROOT/chown-calls"; }
+modprobe() { case "$*" in *"-n"*"zram"*) return 1 ;; esac; return 0; }
+systemctl() {
+    printf "%s\\n" "$*" >> "$ROOT/calls"
+    case "$*" in
+        *"--user is-active"*) return 3 ;;
+        *"is-active"*) return 0 ;;
+    esac
+    return 0
+}
+mkdir -p "$ROOT/home"
+''' + function("system_unit_ours") + function("as_root") + function("do_optimize") + '\ndo_optimize -y\n'
+            env = {
+                "PATH": os.environ["PATH"],
+                "ROOT": tmp,
+                "MODULES_LOAD_DIR": tmp + "/modules",
+                "SYSCTL_CONF": tmp + "/sysctl.conf",
+            }
+            res = subprocess.run(["sh", "-c", harness, "sh", tmp], env=env, text=True, capture_output=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            dropin = sysdir / "urnetwork.service.d/override.conf"
+            self.assertTrue(dropin.exists(), res.stdout + res.stderr)
+            text = dropin.read_text()
+            self.assertIn("[Service]", text)
+            self.assertIn("LimitNOFILE=1048576", text)
+            self.assertFalse((root / "home/.config/systemd/user/urnetwork.service.d/override.conf").exists())
+            self.assertIn("Service restarted with the new limits.", res.stdout)
+            self.assertNotIn("Service not running", res.stdout)
+            logged = (root / "calls").read_text().splitlines()
+            self.assertIn("daemon-reload", logged)
+            self.assertIn("restart urnetwork.service", logged)
+            self.assertFalse([c for c in logged if c.startswith("--user ")], logged)
+            chown_log = root / "chown-calls"
+            if chown_log.exists():
+                self.assertNotIn("override.conf", chown_log.read_text())
 
     def _run_logo(self, columns, force=False, use_tty=True):
         env = os.environ.copy()

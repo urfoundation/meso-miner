@@ -17,11 +17,14 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/connect/internal/releasesignature"
 )
 
 // Test seams for the verification loop — package-level vars so tests can
 // override without touching production call sites.
 var (
+	updateDiscoverFn                = Discover
 	verifyDiscoverFn                = Discover
 	verifyRunningImageHandleFn      = runningImageHandle
 	verifyRunningImagePathFn        = runningImagePath
@@ -64,6 +67,8 @@ type updateConfig struct {
 	// release API. Empty means the release predates tool assets — the
 	// self-update leg then skips rather than unverified-downloads.
 	ToolDigest string
+	// ToolPinnedByURL is set when the operator gave --url and no --tag.
+	ToolPinnedByURL bool
 	// ToolAssetURL is the download URL for the tool's own asset. Distinct
 	// from AssetURL (the provider tarball): the self-update leg must NEVER
 	// reuse AssetURL, which is provider-scoped.
@@ -177,7 +182,11 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 		}
 	}
 
-	providers := Discover()
+	// A tag the operator named, or an exact asset by --url, may go back to an
+	// older release. A tag taken from the release feed may not.
+	autoTag := cfg.Tag == "" && cfg.AssetURL == ""
+
+	providers := updateDiscoverFn()
 	var chosen []Provider
 	if all {
 		// --all means every provider on the box, no ambiguity. It conflicts
@@ -196,6 +205,18 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 		if err != nil {
 			return err
 		}
+	}
+
+	// A binary a package manager owns is reported on and never replaced.
+	chosen, managed := splitPackageManaged(chosen, runtime.GOOS)
+	for _, m := range managed {
+		fmt.Printf("provider %s: not updated here, its package manager updates it: %s\n", providerLabel(m.provider), m.manager.command)
+	}
+	if len(chosen) == 0 && len(managed) > 0 {
+		if unattended {
+			return nil
+		}
+		return errPackageManaged(managed[0].provider.Binary, managed[0].manager)
 	}
 
 	// Resolve the release: --tag wins; otherwise fetch latest. The resolved
@@ -246,6 +267,39 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 			cfg.ToolDigest = digestForAsset(rel.Assets, cfg.ToolAsset)
 		} else {
 			fmt.Printf("tool self-update skipped (explicit --digest, no asset list)\n")
+		}
+	}
+
+	if autoTag {
+		var kept []Provider
+		for _, p := range chosen {
+			if isDowngrade(p.Version, cfg.Tag) {
+				fmt.Printf("provider %s: not updated, it runs %s, which is newer than the latest release %s (to go back: update --tag %s)\n", providerLabel(p), p.Version, cfg.Tag, cfg.Tag)
+				continue
+			}
+			kept = append(kept, p)
+		}
+		if len(chosen) > 0 && len(kept) == 0 {
+			// No provider moves, but the tool can still be behind the release.
+			if cfg.ToolDigest == "" || !isDowngrade(cfg.Tag, ToolVersion) {
+				return nil
+			}
+			if dryRun {
+				fmt.Printf("would update urnet-tools to %s\n", cfg.Tag)
+				return nil
+			}
+			stageDir, serr := newStageDir()
+			if serr != nil {
+				return serr
+			}
+			defer os.RemoveAll(stageDir)
+			cfg.StageDir = stageDir
+			return selfUpdateTool(cfg)
+		}
+		chosen = kept
+		if isDowngrade(ToolVersion, cfg.Tag) {
+			fmt.Printf("tool self-update skipped (%s is newer than the latest release %s)\n", ToolVersion, cfg.Tag)
+			cfg.ToolDigest = ""
 		}
 	}
 
@@ -312,7 +366,7 @@ func cmdUpdate(args []string, force, dryRun bool) error {
 		// deleted marker, so an up-to-date running process is skipped there
 		// too.
 		skip := false
-		if p.Version == cfg.Tag && !p.BinaryDeleted {
+		if sameReleaseVersion(p.Version, cfg.Tag) && !p.BinaryDeleted {
 			if p.PID > 0 {
 				if exe, err := runningImagePath(p.PID); err == nil {
 					_, isDeleted := strings.CutSuffix(exe, " (deleted)")
@@ -388,6 +442,12 @@ func runToolSelfUpdate(cfg updateConfig) error {
 		fmt.Println("tool self-update skipped (release has no tool asset)")
 		return nil
 	}
+	if exe, err := os.Executable(); err == nil {
+		if manager := findPackageManager(exe, runtime.GOOS); manager != nil {
+			fmt.Printf("tool self-update skipped (its package manager updates it: %s)\n", manager.command)
+			return nil
+		}
+	}
 	return selfUpdateTool(cfg)
 }
 
@@ -433,6 +493,9 @@ func cmdSelfUpdate(args []string, force, dryRun bool) error {
 		}
 	}
 
+	cfg.ToolPinnedByURL = cfg.ToolAssetURL != "" && cfg.Tag == ""
+	autoTag := cfg.Tag == "" && cfg.ToolAssetURL == ""
+
 	// Resolve the release + tool asset digest.
 	var rel *releaseInfo
 	if cfg.Tag == "" {
@@ -448,6 +511,10 @@ func cmdSelfUpdate(args []string, force, dryRun bool) error {
 		if err != nil {
 			return err
 		}
+	}
+	if autoTag && isDowngrade(ToolVersion, cfg.Tag) {
+		fmt.Printf("not updated: %s is newer than the latest release %s (to go back: self-update --tag %s)\n", ToolVersion, cfg.Tag, cfg.Tag)
+		return nil
 	}
 	toolAsset, terr := runningToolAssetName()
 	if terr != nil {
@@ -649,6 +716,9 @@ func updateProvider(p Provider, cfg updateConfig) error {
 	if p.Binary == "" {
 		return fmt.Errorf("update %s: no resolvable binary path", providerLabel(p))
 	}
+	if manager := findPackageManager(p.Binary, runtime.GOOS); manager != nil {
+		return errPackageManaged(p.Binary, manager)
+	}
 
 	// Serialize concurrent updates of the same binary before doing anything
 	// with side effects.
@@ -711,7 +781,18 @@ func updateProvider(p Provider, cfg updateConfig) error {
 	if err := verifySHA256(tarball, cfg.Digest); err != nil {
 		return err
 	}
+	assetName, err := providerManifestName(url, cfg.Tag)
+	if err != nil {
+		return err
+	}
+	signed, err := releasesignature.VerifyDownload(url, assetName, cfg.Digest)
+	if err != nil {
+		return fmt.Errorf("release signature: %w", err)
+	}
 	fmt.Println("sha256 verified")
+	if signed {
+		fmt.Println("release signature verified")
+	}
 
 	// Extract only the needed arch's provider binary.
 	extractDir := filepath.Join(cfg.StageDir, "extract-"+cfg.Tag)
@@ -920,7 +1001,7 @@ func triggerHotSwapWithSnapshot(p Provider, query func(Provider) (takeoverProof,
 // Wall clocks are never compared — a stepped clock must not turn a
 // landed takeover into a failure or a stale flag into a success.
 func takeoverProofConfirms(now, before takeoverProof, tag string) bool {
-	if !now.TookOverHotSwap || now.InstanceID == "" || now.BuildVersion != tag {
+	if !now.TookOverHotSwap || now.InstanceID == "" || !sameReleaseVersion(now.BuildVersion, tag) {
 		return false
 	}
 	if before.InstanceID != "" {
@@ -1005,7 +1086,7 @@ func verifyRestartLoopWithProof(p Provider, cfg updateConfig, hotSwapTriggered b
 			// A legacy snapshot proves nothing of the kind: there the reply says
 			// only what version string the socket sends, so the image evidence
 			// below, which checks the peer's pid, has to confirm.
-			if hotSwapTriggered && proofAnchor.InstanceID != "" && proofAnchor.BuildVersion != "" && proofAnchor.BuildVersion != cfg.Tag && proof.BuildVersion == cfg.Tag {
+			if hotSwapTriggered && proofAnchor.InstanceID != "" && proofAnchor.BuildVersion != "" && !sameReleaseVersion(proofAnchor.BuildVersion, cfg.Tag) && sameReleaseVersion(proof.BuildVersion, cfg.Tag) {
 				if proof.PID != 0 {
 					fmt.Printf("verified %s running %s (pid %d; legacy control socket reply from the downgraded successor)\n", providerLabel(p), cfg.Tag, proof.PID)
 				} else {
@@ -1116,7 +1197,7 @@ func verifyRestartLoopWithProof(p Provider, cfg updateConfig, hotSwapTriggered b
 						procVersion = verifyProviderVersionFn(procExe)
 					}
 					observation = fmt.Sprintf("pid %d's running image reported version %q", rp.PID, procVersion)
-					if procVersion == cfg.Tag && !suppressImageConfirm {
+					if sameReleaseVersion(procVersion, cfg.Tag) && !suppressImageConfirm {
 						// Report the image's real path, not the /proc
 						// handle the version was read through.
 						shown := procExe
@@ -1170,9 +1251,9 @@ func verifyRestartLoopWithProof(p Provider, cfg updateConfig, hotSwapTriggered b
 					if ok {
 						observation = fmt.Sprintf("pid %d's running image was unreadable (%v); its control socket reported version %q", rp.PID, perr, sockVersion)
 					}
-					socketProves := ok && sockVersion == cfg.Tag && landed
+					socketProves := ok && sameReleaseVersion(sockVersion, cfg.Tag) && landed
 					// A peer-checked running version outranks the installed file.
-					stampProves := !ok && startedAfterSwap && binaryStamp == cfg.Tag
+					stampProves := !ok && startedAfterSwap && sameReleaseVersion(binaryStamp, cfg.Tag)
 					if (socketProves || stampProves) && !suppressImageConfirm {
 						if socketProves {
 							fmt.Printf("verified %s running %s (pid %d; the provider reported this version on its control socket, its running image is not readable: %v)\n", providerLabel(p), cfg.Tag, rp.PID, perr)
@@ -1391,6 +1472,12 @@ func restartProvider(p Provider) error {
 				return fmt.Errorf("unit %s looks user-scoped but no owning user resolved; system restart failed: %v (%s)",
 					p.Unit, err, strings.TrimSpace(string(out)))
 			}
+		} else if !userScoped && usesSystemRequests(p.Unit) {
+			if err := requestSystemService("restart"); err != nil {
+				return err
+			}
+			fmt.Printf("restarted %s\n", p.Unit)
+			return nil
 		} else if !userScoped {
 			// Genuinely system-owned unit: restart via the system manager.
 			out, err := exec.Command("systemctl", "restart", p.Unit).CombinedOutput()
@@ -1754,6 +1841,9 @@ func selfUpdateTool(cfg updateConfig) error {
 // at exePath (not necessarily os.Executable) from cfg.ToolAssetURL with
 // cfg.ToolDigest verification. See selfUpdateTool for the skip semantics.
 func selfUpdateToolTo(exePath string, cfg updateConfig) error {
+	if manager := findPackageManager(exePath, runtime.GOOS); manager != nil {
+		return errPackageManaged(exePath, manager)
+	}
 	if cfg.StageDir == "" {
 		return fmt.Errorf("self-update: stage dir required (real disk, not /tmp)")
 	}
@@ -1800,6 +1890,13 @@ func selfUpdateToolTo(exePath string, cfg updateConfig) error {
 			return err
 		}
 		fmt.Println("tool sha256 verified")
+	}
+	signed, err := releasesignature.VerifyDownload(url, cfg.ToolAsset, cfg.ToolDigest, toolMustList(cfg)...)
+	if err != nil {
+		return fmt.Errorf("release signature: %w", err)
+	}
+	if signed {
+		fmt.Println("release signature verified")
 	}
 	if !isRecognizedExecutable(staged) {
 		return fmt.Errorf("staged tool %s is not a %s executable (corrupted or wrong asset) — refusing to install", staged, runtime.GOOS)
@@ -2354,4 +2451,26 @@ func rewriteUnitContentToSimple(content string) (string, bool) {
 		}
 	}
 	return strings.Join(lines, "\n"), changed
+}
+
+// providerManifestName is the name a signed list uses for the provider archive
+// at raw. A mirror may serve it under another name.
+func providerManifestName(raw, tag string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if name := path.Base(u.Path); strings.HasPrefix(name, "urnetwork-provider-") {
+		return name, nil
+	}
+	return "urnetwork-provider-" + tag + ".tar.gz", nil
+}
+
+// toolMustList is what a signed manifest must also name before urnet-tools is
+// installed: the tool has the same file name in every release.
+func toolMustList(cfg updateConfig) []string {
+	if cfg.ToolPinnedByURL {
+		return nil
+	}
+	return []string{"urnetwork-provider-" + cfg.Tag + ".tar.gz"}
 }
