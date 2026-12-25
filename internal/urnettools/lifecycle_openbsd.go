@@ -116,8 +116,16 @@ func setAutoStart(p Provider, on bool) error {
 func cleanupLifecycle(p Provider) { _ = cleanupOpenBSDLifecycle(p) }
 
 // The process was already stopped and checked by stopProviderUnixBeforeUninstall.
+// A provider that was started by hand has no service to disable, so only its
+// update schedule goes. An installed service is not its own and stays.
 func cleanupOpenBSDLifecycle(p Provider) error {
-	if p.Supervisor != "openbsd-rcd" || openbsdServicePID() != 0 {
+	if p.Supervisor != "openbsd-rcd" {
+		if err := removeBSDUpdateCron(p); err != nil {
+			return fmt.Errorf("remove auto-update cron entry: %w", err)
+		}
+		return nil
+	}
+	if openbsdServicePID() != 0 {
 		return fmt.Errorf("service identity is not a stopped managed provider; refusing cleanup")
 	}
 	service := bsdRcServiceName(p.Binary)
