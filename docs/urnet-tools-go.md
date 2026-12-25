@@ -649,9 +649,12 @@ every invocation, so logging them would bury the writes that matter.
 
 > [!TIP]
 > `urnet-tools status` also reports whether the control socket is actually
-> bound. A running PID with no reachable socket means a provider that is still
-> binding, a provider that binds again within about 30 seconds, or a second
-> provider of the same user.
+> bound. A running PID with no reachable socket can mean that the provider is
+> still starting, that another process holds the socket, that the socket
+> stopped answering, or that the bind failed. While another process holds the
+> socket, the provider tries again every second. It checks a bound socket every
+> 30 seconds and binds it again if it does not answer. A first bind that fails
+> for any other reason is not retried.
 
 ---
 
