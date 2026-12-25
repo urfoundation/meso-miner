@@ -3208,9 +3208,16 @@ EOF
             pr_err "Failed to restart urnetwork after update"
             if [ -f "$install_path/bin/urnetwork.old" ]; then
                 if ${SUDO:-} mv -f "$install_path/bin/urnetwork.old" "$install_path/bin/urnetwork" 2>/dev/null; then
-                    ensure_extender_cap "$install_path/bin/urnetwork" || { pr_err "Could not verify provider file capabilities; update stopped"; exit 1; }
-                    rc-service urnetwork start 2>/dev/null || true
+                    ensure_extender_cap "$install_path/bin/urnetwork" || {
+                        pr_err "Could not verify provider file capabilities; update stopped. Previous binary was restored but service is stopped."
+                        exit 1
+                    }
                     pr_err "Restored previous binary after service restart failure"
+                    if ! rc-service urnetwork start; then
+                        pr_err "Failed to restart urnetwork after restoring the previous binary; run: sudo rc-service urnetwork start"
+                    else
+                        pr_info "The restored provider service started."
+                    fi
                 else
                     if [ -f "$install_path/bin/urnetwork.old" ] && [ -f "$install_path/bin/urnetwork" ]; then
                         pr_err "Failed to restore previous binary; backup remains at %s and replacement at %s" "$install_path/bin/urnetwork.old" "$install_path/bin/urnetwork"
@@ -4098,9 +4105,15 @@ do_install ()
             fi
             exit 1
         fi
-        ensure_extender_cap "$install_path/bin/urnetwork" quiet || { pr_err "Could not verify provider file capabilities; update stopped"; exit 1; }
+        ensure_extender_cap "$install_path/bin/urnetwork" quiet || {
+            pr_err "Could not verify provider file capabilities. The new provider binary is installed; service setup has not finished and the service may be stopped. Run: sudo setcap cap_net_bind_service=+ep '%s'" "$install_path/bin/urnetwork"
+            exit 1
+        }
     fi
-    cd "$script_rundir" || exit 1
+    cd "$script_rundir" || {
+        pr_err "Could not return to initial working directory. The new provider binary is installed; service setup has not finished and the service may be stopped."
+        exit 1
+    }
 
     # --- urnet-tools install ---
     # The tool is now a Go binary shipped as a standalone release asset
@@ -4174,7 +4187,10 @@ do_install ()
             fi
         fi
 
-        cd "$workdir" || exit 1
+        cd "$workdir" || {
+            pr_err "Could not enter temporary work directory. The new provider binary is installed; service setup has not finished and the service may be stopped."
+            exit 1
+        }
 
         if [ -f "urnet-tools" ]; then
             script_override="$(cat "urnet-tools" 2>/dev/null)"
@@ -4184,13 +4200,34 @@ do_install ()
         fi
 
         if [ -z "$script" ]; then
-            pr_err "Invalid script contents"
+            pr_err "Could not read urnet-tools script. The new provider binary is installed; service setup has not finished and the service may be stopped."
             exit 1
         fi
 
-        rm -f "$install_path/bin/urnet-tools"
-        printf "%s\n" "$script" > "$install_path/bin/urnet-tools"
-        chmod 755 "$install_path/bin/urnet-tools" || { pr_err "Failed to install urnet-tools"; exit 1; }
+        staged_tool="$install_path/bin/.urnet-tools.new.$$"
+        tool_target="$install_path/bin/urnet-tools"
+        if ! printf "%s\n" "$script" > "$staged_tool"; then
+            pr_err "Could not write urnet-tools script. The new provider binary is installed; service setup has not finished and the service may be stopped."
+            rm -f "$staged_tool" 2>/dev/null || true
+            exit 1
+        fi
+        if ! chmod 755 "$staged_tool"; then
+            pr_err "Could not make urnet-tools executable. The new provider binary is installed; service setup has not finished and the service may be stopped. Run: sudo chmod 755 '%s'" "$tool_target"
+            rm -f "$staged_tool" 2>/dev/null || true
+            exit 1
+        fi
+        if [ -e "$tool_target" ]; then
+            if ! mv -f "$tool_target" "$tool_target.old"; then
+                pr_err "Could not back up urnet-tools. The new provider binary is installed; service setup has not finished and the service may be stopped. Run: sudo mv -f '%s' '%s'" "$tool_target" "$tool_target.old"
+                rm -f "$staged_tool" 2>/dev/null || true
+                exit 1
+            fi
+        fi
+        if ! mv -f "$staged_tool" "$tool_target"; then
+            pr_err "Could not install urnet-tools. The new provider binary is installed; service setup has not finished and the service may be stopped. Run: sudo mv -f '%s' '%s'" "$staged_tool" "$tool_target"
+            exit 1
+        fi
+        rm -f "$tool_target.old" 2>/dev/null || true
 
         # Note: the GitHub-fetched script above (from main branch) is the canonical
         # version. The tarball copy is NOT used here to avoid overwriting with stale

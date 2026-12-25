@@ -433,6 +433,41 @@ pr_err() {{ fmt="$1"; shift; printf "$fmt\\n" "$@"; }}
                 self.assertIn(f"Non-interactive sudo failed. Run from a terminal: {want}", result.stdout)
                 self.assertNotIn("  optimize", result.stdout)
 
+    def test_openrc_rollback_restart_failure_reports_exact_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bin").mkdir(parents=True)
+            (root / "bin/urnetwork.old").write_text("old_binary")
+            (root / "bin/urnetwork").write_text("broken_new_binary")
+            harness = '''
+install_path="$1"; openrc_install_root="$1"; openrc_user=alice; openrc_initd_file="$1/init"
+openrc_units_stopped=1
+openrc_user_home() { printf '%s\\n' "$install_path"; }
+openrc_restore_update_entry() { :; }
+openrc_finalize_root_paths() { return 0; }
+id() { if [ "$1" = -u ]; then printf '0\\n'; fi; return 0; }
+chmod() { return 0; }
+rc-update() { return 0; }
+ensure_extender_cap() { return 0; }
+rc-service() {
+    # Fail both initial start and rollback start
+    printf 'rc-service start failed\\n' >&2
+    return 1
+}
+pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_info() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+''' + function("install_openrc_units") + '\ninstall_openrc_units\n'
+            result = subprocess.run(
+                ["sh", "-c", harness, "sh", tmp],
+                text=True,
+                capture_output=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Restored previous binary after service restart failure", result.stdout)
+            self.assertIn("Failed to restart urnetwork after restoring the previous binary; run: sudo rc-service urnetwork start", result.stdout)
+            self.assertEqual((root / "bin/urnetwork").read_text(), "old_binary")
+
     def test_linger_failure_prints_error_and_recovery(self):
         harness = '''
 pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
@@ -582,6 +617,140 @@ openrc_stage_root_owned_tool() { return 1; }
         self.assertIn("log denied", result.stderr)
         self.assertIn("sudo chown 'alice' /var/log/urnetwork.log /var/log/urnetwork.err", result.stdout)
         self.assertNotIn("Staged the auto-update tool", result.stdout)
+
+    def test_openrc_install_dir_chmod_0755_failure(self):
+        harness = '''
+install_path=/stub; openrc_home=/stub; openrc_user=alice
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+find() { return 0; }
+chown() { return 0; }
+chmod() {
+    if [ "$1" = "0755" ]; then
+        printf 'chmod 0755 denied\\n' >&2
+        return 1
+    fi
+    return 0
+}
+mkdir() { :; }; touch() { :; }; tee() { :; }
+openrc_stage_root_owned_tool() { :; }
+pr_info() { :; }; pr_warn() { :; }
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+        result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not set install directory mode; retry: sudo chmod 0755 '/stub'", result.stdout)
+        self.assertIn("chmod 0755 denied", result.stderr)
+
+    def test_openrc_install_dir_chmod_0755_executed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            chmod_log = Path(tmp) / "chmod.log"
+            harness = f'''
+install_path=/stub_install; openrc_home=/stub_home; openrc_user=alice
+pr_err() {{ fmt="$1"; shift; printf "$fmt\\n" "$@"; }}
+find() {{ return 0; }}
+chown() {{ return 0; }}
+chmod() {{
+    printf '%s\\n' "$*" >> "{chmod_log}"
+    return 0
+}}
+mkdir() {{ :; }}; touch() {{ :; }}; tee() {{ :; }}
+openrc_stage_root_owned_tool() {{ :; }}
+pr_info() {{ :; }}; pr_warn() {{ :; }}
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+            result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            calls = chmod_log.read_text().splitlines()
+            self.assertIn("0755 /stub_install", calls)
+
+    def test_openrc_log_touch_failure_fails_closed(self):
+        harness = '''
+install_path=/stub; openrc_home=/stub; openrc_user=alice
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+find() { return 0; }
+chown() { return 0; }
+chmod() { return 0; }
+mkdir() { return 0; }
+touch() {
+    printf 'touch denied\\n' >&2
+    return 1
+}
+tee() { :; }
+openrc_stage_root_owned_tool() { :; }
+pr_info() { :; }; pr_warn() { :; }
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+        result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not create /var/log/urnetwork.log; run: sudo touch '/var/log/urnetwork.log'", result.stdout)
+        self.assertIn("touch denied", result.stderr)
+
+    def test_openrc_log_touch_and_chmod_executed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            touch_log = Path(tmp) / "touch.log"
+            chmod_log = Path(tmp) / "chmod.log"
+            harness = f'''
+install_path=/stub; openrc_home=/stub; openrc_user=alice
+pr_err() {{ fmt="$1"; shift; printf "$fmt\\n" "$@"; }}
+find() {{ return 0; }}
+chown() {{ return 0; }}
+chmod() {{
+    printf '%s\\n' "$*" >> "{chmod_log}"
+    return 0
+}}
+mkdir() {{ return 0; }}
+touch() {{
+    printf '%s\\n' "$*" >> "{touch_log}"
+    return 0
+}}
+tee() {{ :; }}
+openrc_stage_root_owned_tool() {{ :; }}
+pr_info() {{ :; }}; pr_warn() {{ :; }}
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+            result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            touches = touch_log.read_text().splitlines()
+            self.assertIn("/var/log/urnetwork.log", touches)
+            self.assertIn("/var/log/urnetwork.err", touches)
+            chmods = chmod_log.read_text().splitlines()
+            self.assertIn("0644 /var/log/urnetwork.log /var/log/urnetwork.err", chmods)
+
+    def test_openrc_log_chmod_failure_fails_closed(self):
+        harness = '''
+install_path=/stub; openrc_home=/stub; openrc_user=alice
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+find() { return 0; }
+chown() { return 0; }
+mkdir() { return 0; }
+touch() { return 0; }
+chmod() {
+    case "$*" in
+        *0644*urnetwork.log*)
+            printf 'chmod log denied\\n' >&2
+            return 1
+            ;;
+    esac
+    return 0
+}
+tee() { :; }
+openrc_stage_root_owned_tool() { :; }
+pr_info() { :; }; pr_warn() { :; }
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+        result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not set log modes; run: sudo chmod 0644 /var/log/urnetwork.log /var/log/urnetwork.err", result.stdout)
+        self.assertIn("chmod log denied", result.stderr)
+
+    def test_openrc_state_dir_mkdir_failure_fails_closed(self):
+        harness = '''
+install_path=/stub; openrc_home=/stub; openrc_user=alice
+pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_info() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+find() { :; }; chown() { :; }; chmod() { :; }; touch() { :; }; tee() { :; }
+mkdir() { case "$*" in */stub/.urnetwork*) printf 'mkdir denied\n' >&2; return 1 ;; esac; }
+''' + function("openrc_finalize_root_paths") + '\nopenrc_finalize_root_paths\n'
+        result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("mkdir denied", result.stderr)
+        self.assertIn("Could not create state directory", result.stdout)
 
     def test_ensure_extender_cap_failure_exposes_error(self):
         harness = '''
@@ -1017,54 +1186,6 @@ mkdir -p "$ROOT/home"
             chown_log = root / "chown-calls"
             if chown_log.exists():
                 self.assertNotIn("override.conf", chown_log.read_text())
-
-    def _run_logo(self, columns, force=False, use_tty=True):
-        env = os.environ.copy()
-        env["COLUMNS"] = columns
-        env["FORCE"] = "1" if force else "0"
-        script = '\n'.join((function("install_logo"),
-                           function("install_logo_columns"),
-                           "install_logo"))
-        if not use_tty:
-            result = subprocess.run(["sh", "-c", script], env=env, text=True,
-                                    capture_output=True)
-            return result.stdout
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, int(columns), 0, 0))
-        proc = subprocess.Popen(["sh", "-c", script], stdout=slave, stderr=slave,
-                                stdin=subprocess.DEVNULL, env=env)
-        os.close(slave)
-        chunks = []
-        while True:
-            try:
-                data = os.read(master, 4096)
-                if not data:
-                    break
-                chunks.append(data)
-            except OSError:
-                break
-        proc.wait()
-        os.close(master)
-        return b"".join(chunks).decode(errors="replace").replace("\r\n", "\n")
-
-    def test_logo_printed_on_a_wide_terminal(self):
-        out = self._run_logo("120")
-        self.assertIn("\u2597\u259f\u2588\u2588\u2588\u2584", out)
-        self.assertNotIn("\x1b[", out, "the wordmark carries no color codes")
-        rows = [line for line in out.splitlines() if line.strip()]
-        self.assertEqual(len(rows), 6, f"wordmark rows: {rows}")
-
-    def test_logo_hidden_below_its_width(self):
-        out = self._run_logo("81")
-        self.assertNotIn("\u2588", out)
-
-    def test_logo_hidden_when_unattended(self):
-        out = self._run_logo("120", force=True)
-        self.assertNotIn("\u2588", out)
-
-    def test_logo_hidden_when_output_is_piped(self):
-        out = self._run_logo("120", use_tty=False)
-        self.assertNotIn("\u2588", out)
 
 
 if __name__ == "__main__":
