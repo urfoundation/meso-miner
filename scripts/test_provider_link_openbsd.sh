@@ -93,6 +93,10 @@ case "$out" in
     *"provider binary was not replaced"*) pass "openbsd: link failure names the outcome" ;;
     *) fail "openbsd: link failure names the outcome" ;;
 esac
+case "$out" in
+    *"ln -sf $install_path/bin/urnet-tools $bindir2/urnet-tools"*) pass "openbsd: link failure names the ln command" ;;
+    *) fail "openbsd: link failure names the ln command" ;;
+esac
 priv() { command "$@"; }
 
 # 9. proxy summary forwards to the top-level summary command.
