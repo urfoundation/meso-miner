@@ -144,8 +144,11 @@ urnetwork_user=alice
 ps() {
     case "$1" in
         -p) return 1 ;;
-        -axo) printf "4242 %s provide\n" "$provider_bin" ;;
-        -U) return 0 ;;
+        -U)
+            [ "$2" = "alice" ] || return 0
+            printf "4242 %s provide\n" "$provider_bin"
+            ;;
+        -axo) return 0 ;;
     esac
 }
 . "$3"
