@@ -131,7 +131,7 @@ func cmdUninstall(args []string, force, dryRun bool) error {
 	// Clean up platform lifecycle artifacts: on Unix the auto-update timer,
 	// on Windows the scheduled tasks (heavyweight review S7).
 	if err := cleanupLifecycleFn(p); err != nil {
-		return fmt.Errorf("uninstall %s: lifecycle cleanup failed: %w; nothing was removed", providerLabel(p), err)
+		return fmt.Errorf("uninstall %s: service cleanup failed: %w. The binary and state were not removed, but the provider is stopped and its start at boot may be turned off. Fix the cause and run \"%s uninstall\" again", providerLabel(p), err, programName())
 	}
 	removeRootSystemService(p)
 	// Only remove paths that look like real install paths — never "/" or
