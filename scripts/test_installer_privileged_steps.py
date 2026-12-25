@@ -682,7 +682,14 @@ printf 'alice\n'
         harness = '''
 TEST_HOME="$1"
 actual_user=alice; actual_home="$1"; SUDO_USER=alice
-has_openrc=0; has_systemd=1; is_container=0
+has_openrc=${HAS_OPENRC:-0}; has_systemd=${HAS_SYSTEMD:-1}; is_container=0
+[ () {
+    if /usr/bin/[ "$1" = "-f" ] && /usr/bin/[ "$2" = "/etc/init.d/urnetwork" ]; then
+        /usr/bin/[ "${HAS_OPENRC:-0}" = "1" ]
+        return $?
+    fi
+    /usr/bin/[ "$@"
+}
 id() { if [ "${1:-}" = "-u" ]; then printf "0\\n"; else printf "alice\\n"; fi; }
 pr_info() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
 pr_warn() { if [ $# -eq 1 ]; then printf "%s\\n" "$1"; else fmt="$1"; shift; printf "$fmt\\n" "$@"; fi; }
@@ -695,7 +702,9 @@ swapon() { if [ "${ZRAM_OK:-1}" = "1" ]; then printf "/dev/zram0 partition\\n"; 
 setup_zram_manual() { return 1; }
 installer_apply_sysctl_config() { if [ "${SYSCTL_OK:-1}" = "1" ]; then return 0; else return 1; fi; }
 systemctl() { return 0; }
-installer_enable_linger() { return 0; }
+system_unit_ours() { [ "${SYSTEM_UNIT_OURS:-0}" = "1" ]; }
+rc-service() { if [ "${RC_SERVICE_OK:-1}" = "1" ]; then return 0; else return 1; fi; }
+installer_enable_linger() { if [ "${LINGER_OK:-1}" = "1" ]; then return 0; else return 1; fi; }
 dd() { printf "100 MB/s\\n"; }
 sudo() { return 0; }
 chown() { return 0; }
@@ -736,6 +745,39 @@ mkdir -p "$actual_home/.config/systemd/user/urnetwork.service.d"
             self.assertEqual(result.returncode, 0)
             self.assertIn("Optimization applied successfully.", result.stdout)
             self.assertNotIn("Optimization completed with partial success", result.stdout)
+
+    def test_optimizer_reports_failure_on_linger_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"SYSCTL_OK": "1", "ZRAM_OK": "1", "LINGER_OK": "0"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Optimization completed with partial success", result.stdout)
+            self.assertIn("Systemd lingering (alice)", result.stdout)
+            self.assertIn("sudo loginctl enable-linger 'alice'", result.stdout)
+            self.assertNotIn("Optimization applied successfully.", result.stdout)
+
+    def test_optimizer_reports_failure_on_openrc_restart_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"HAS_OPENRC": "1", "RC_SERVICE_OK": "0"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Optimization completed with partial success", result.stdout)
+            self.assertIn("Service restart (OpenRC)", result.stdout)
+            self.assertIn("sudo rc-service urnetwork restart", result.stdout)
+            self.assertNotIn("Optimization applied successfully.", result.stdout)
+
+    def test_optimizer_reports_success_on_openrc_when_restart_succeeds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"HAS_OPENRC": "1", "RC_SERVICE_OK": "1"})
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("Optimization applied successfully.", result.stdout)
+            self.assertIn("Service restarted with the new limits.", result.stdout)
+
+    def test_optimizer_enables_linger_for_the_system_unit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._run_optimize_harness(tmp, {"SYSTEM_UNIT_OURS": "1", "LINGER_OK": "0"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Systemd lingering (alice)", result.stdout)
+            self.assertIn("sudo loginctl enable-linger 'alice'", result.stdout)
+            self.assertNotIn("Optimization applied successfully.", result.stdout)
 
     def test_optimizer_harness_safety_and_hygiene(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6051,6 +6051,7 @@ EOF
             pr_info "Note: Service not running; ulimits will apply on next start."
             record_opt_skipped "Service restart" "service not running; ulimits will apply on next start"
         fi
+        fi
 
         # Enable lingering for the user so services persist after logout
         if installer_enable_linger "$actual_user"; then
@@ -6059,7 +6060,6 @@ EOF
         else
             record_opt_failure "Systemd lingering ($actual_user)" "sudo loginctl enable-linger '$actual_user'"
         fi
-    fi
     fi
 
     printf "\n"
