@@ -794,7 +794,7 @@ echo "rc=$? install_failed=$install_failed continued=yes"
 
     def test_a_failed_setup_that_cannot_restore_the_binary_does_not_claim_success(self):
         start = SCRIPT.index('    if [ "$system_service" -eq 1 ]; then\n        if ! setup_system_service')
-        end = SCRIPT.index("        install_openrc_units || exit 1", start)
+        end = SCRIPT.index("        install_openrc_units", start)
         block = SCRIPT[start:SCRIPT.rindex("\n    if ", start, end)]
         for name, extra in {
             "binary": "mv() { return 1; }",
