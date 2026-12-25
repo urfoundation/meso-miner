@@ -317,6 +317,122 @@ pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
         self.assertIn("install it, then run: sudo loginctl enable-linger alice", result.stdout)
         self.assertIn("WARNING: lingering is OFF for alice", result.stdout)
 
+    def test_optimize_dispatch_preserves_approval_through_sudo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, content in {
+                "id": "#!/bin/sh\nprintf '1000\\n'\n",
+                "sudo": "#!/bin/sh\nprintf 'SUDO:%s\\n' \"$*\"\nexit 73\n",
+            }.items():
+                stub = root / name
+                stub.write_text(content)
+                stub.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = tmp + os.pathsep + env["PATH"]
+            for args in (("-y", "optimize"), ("optimize", "-y"),
+                         ("--force", "optimize"), ("optimize", "--yes")):
+                with self.subTest(args=args):
+                    result = subprocess.run(["sh", str(INSTALLER), *args],
+                                            env=env, text=True, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"SUDO:-n {INSTALLER} -y optimize", result.stdout)
+
+    def _run_confirm_restart_pty(self, user_input: bytes):
+        master, slave = pty.openpty()
+        pipe_r, pipe_w = os.pipe()
+        harness = '''
+FORCE=0
+hot_restart_is_enabled() { return 1; }
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_info() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+''' + function("confirm_restart") + '\nconfirm_restart test_action\n'
+
+        def preexec():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+        proc = subprocess.Popen(
+            ["sh", "-c", harness],
+            stdin=pipe_r,
+            stdout=slave,
+            stderr=slave,
+            preexec_fn=preexec,
+            close_fds=False,
+        )
+        os.close(slave)
+        os.close(pipe_r)
+        os.write(pipe_w, b"piped stdin payload\n")
+        os.close(pipe_w)
+
+        os.write(master, user_input)
+        chunks = []
+        while True:
+            try:
+                data = os.read(master, 1024)
+                if not data:
+                    break
+                chunks.append(data)
+            except OSError:
+                break
+        proc.wait()
+        os.close(master)
+        output = b"".join(chunks).decode(errors="replace").replace("\r\n", "\n")
+        return proc.returncode, output
+
+    def test_restart_confirmation_piped_stdin_with_pty_answers_yes(self):
+        rc, out = self._run_confirm_restart_pty(b"y\n")
+        self.assertEqual(rc, 0, f"Expected 0 on 'y' response, got {rc}. Output:\n{out}")
+        self.assertIn("Are you absolutely sure you want to proceed and restart the provider?", out)
+        self.assertNotIn("Cannot ask for restart confirmation without a terminal", out)
+
+    def test_restart_confirmation_piped_stdin_with_pty_answers_no(self):
+        rc, out = self._run_confirm_restart_pty(b"n\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("Command aborted. Provider was NOT restarted and your warmup is safe.", out)
+
+    def test_restart_confirmation_refuses_without_controlling_terminal(self):
+        cases = [
+            ("restart", "pass -y before the subcommand (e.g. urnet-tools -y restart) or after restart (e.g. urnet-tools restart -y) to approve"),
+            ("eco", "pass -y before the subcommand (e.g. urnet-tools -y eco) to approve"),
+            ("update", "pass --force (e.g. urnet-tools update --force) to approve"),
+        ]
+        for op, want in cases:
+            with self.subTest(operation=op):
+                harness = f'''
+FORCE=0
+operation="{op}"
+pr_err() {{ fmt="$1"; shift; printf "$fmt\\n" "$@"; }}
+''' + function("confirm_restart") + '\nconfirm_restart test\n'
+                result = subprocess.run(
+                    ["sh", "-c", harness],
+                    preexec_fn=os.setsid,
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("without a terminal; rerun interactively or " + want, result.stdout)
+                self.assertNotIn("Are you absolutely sure", result.stdout)
+
+    def test_optimizer_non_interactive_sudo_failure_formatting(self):
+        for force, want in [(0, "sudo '/test/path/urnet-tools' optimize"), (1, "sudo '/test/path/urnet-tools' -y optimize")]:
+            with self.subTest(force=force):
+                harness = f'''
+FORCE={force}
+operation="optimize"
+id() {{ if [ "$1" = "-u" ]; then printf '1000\\n'; fi; return 0; }}
+sudo() {{ return 1; }}
+pr_info() {{ :; }}
+pr_err() {{ fmt="$1"; shift; printf "$fmt\\n" "$@"; }}
+''' + function("do_optimize") + '\ndo_optimize\n'
+                result = subprocess.run(
+                    ["sh", "-c", harness, "/test/path/urnet-tools"],
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"Non-interactive sudo failed. Run from a terminal: {want}", result.stdout)
+                self.assertNotIn("  optimize", result.stdout)
+
     def test_linger_failure_prints_error_and_recovery(self):
         harness = '''
 pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }

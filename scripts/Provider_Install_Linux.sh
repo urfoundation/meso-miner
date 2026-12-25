@@ -1893,7 +1893,7 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
 
-        -f|--force)
+        -y|--yes|-f|--force)
             FORCE=1
             shift
             ;;
@@ -4642,6 +4642,20 @@ confirm_restart ()
     if [ "$FORCE" = "1" ]; then
         return 0
     fi
+    if ! ( : < /dev/tty ) 2>/dev/null; then
+        if [ "$operation" = "restart" ]; then
+            pr_err "Cannot ask for restart confirmation without a terminal; rerun interactively or pass -y before the subcommand (e.g. urnet-tools -y restart) or after restart (e.g. urnet-tools restart -y) to approve. The provider was not restarted."
+        elif [ "$operation" = "optimize" ]; then
+            pr_err "Cannot ask for restart confirmation without a terminal; rerun interactively or pass -y (e.g. urnet-tools -y optimize or urnet-tools optimize -y) to approve. The provider was not restarted."
+        elif [ "$operation" = "update" ]; then
+            pr_err "Cannot ask for restart confirmation without a terminal; rerun interactively or pass --force (e.g. urnet-tools update --force) to approve. The provider was not restarted."
+        elif [ -n "$operation" ]; then
+            pr_err "Cannot ask for restart confirmation without a terminal; rerun interactively or pass -y before the subcommand (e.g. urnet-tools -y %s) to approve. The provider was not restarted." "$operation"
+        else
+            pr_err "Cannot ask for restart confirmation without a terminal; rerun interactively or pass -y before the subcommand (e.g. urnet-tools -y ...) to approve. The provider was not restarted."
+        fi
+        exit 1
+    fi
 
     if hot_restart_is_enabled; then
         printf "\n\e[1;33m🔄 WARNING: A Hot Restart Will Be Attempted 🔄\e[0m\n"
@@ -5633,9 +5647,27 @@ installer_apply_immediate_sysctls ()
 
 do_optimize ()
 {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -y|--yes|-f|--force) FORCE=1 ;;
+            *) pr_err "Unknown optimize option: %s" "$1"; return 1 ;;
+        esac
+        shift
+    done
     if [ "$(id -u)" -ne 0 ]; then
         pr_info "Elevation required. Re-running with sudo..."
-        exec sudo "$0" "$operation" "$@"
+        if [ "$FORCE" = "1" ]; then set -- -y; else set --; fi
+        if [ -t 0 ] && [ -t 1 ]; then
+            sudo "$0" "$@" "$operation"
+            return $?
+        fi
+        if sudo -n "$0" "$@" "$operation"; then return 0; fi
+        if [ "$FORCE" = "1" ]; then
+            pr_err "Non-interactive sudo failed. Run from a terminal: sudo '%s' -y %s" "$0" "$operation"
+        else
+            pr_err "Non-interactive sudo failed. Run from a terminal: sudo '%s' %s" "$0" "$operation"
+        fi
+        return 1
     fi
 
     # Detect if we are in a container
@@ -5687,8 +5719,12 @@ do_optimize ()
     # Helper for interactive confirmation
     confirm () {
         if [ "$FORCE" = "1" ]; then return 0; fi
+        if [ ! -t 0 ] || [ ! -t 1 ]; then
+            pr_warn "Skipping confirmation without a terminal; rerun interactively or pass -y (e.g. urnet-tools -y optimize or urnet-tools optimize -y) to approve."
+            return 1
+        fi
         printf "  [?] " && printf '%s [y/N]: ' "$1"
-        read -r response
+        read -r response || return 1
         case "$response" in
             [yY][eE][sS]|[yY]) return 0 ;;
             *) return 1 ;;
@@ -6346,8 +6382,8 @@ case "$operation" in
         ;;
 
     optimize)
-        do_optimize
-        exit 0
+        do_optimize "$@"
+        exit $?
         ;;
 
     auth)
