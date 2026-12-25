@@ -453,8 +453,8 @@ cp() { printf 'unexpected copy\\n' >&2; return 1; }
         harness = '''
 install_path=/stub; openrc_home=/stub; openrc_user=alice
 pr_warn() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
-pr_err() { printf "$@\\n"; }
-pr_info() { printf "$@\\n"; }
+pr_err() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
+pr_info() { fmt="$1"; shift; printf "$fmt\\n" "$@"; }
 find() { :; }; mkdir() { :; }; chmod() { :; }; touch() { :; }; tee() { :; }
 chown() { case "$*" in *urnetwork.log*) printf 'log denied\\n' >&2; return 1 ;; esac; }
 openrc_stage_root_owned_tool() { return 1; }
