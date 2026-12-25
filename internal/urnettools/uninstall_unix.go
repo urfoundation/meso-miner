@@ -33,13 +33,13 @@ func systemdManaged(p Provider) bool {
 }
 
 // defaultUninstallStop stops a provider that no systemd unit owns, through
-// its real owner: the rc.d service on FreeBSD, the OpenRC service, else a
-// graceful signal to the bare process.
+// its real owner: the rc.d service on FreeBSD and OpenBSD, the OpenRC service,
+// else a graceful signal to the bare process.
 func defaultUninstallStop(p Provider) error {
 	if runtime.GOOS == "windows" {
 		return cmdStopWindows(p, false, false)
 	}
-	if runtime.GOOS == "openbsd" {
+	if runtime.GOOS == "openbsd" && p.Supervisor == "openbsd-rcd" {
 		return bsdServiceControl(p, "stop")
 	}
 	if runtime.GOOS == "freebsd" {

@@ -120,6 +120,11 @@ func TestUninstallAbortsWhenLifecycleCleanupFails(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "cleanup failed") {
 		t.Fatalf("expected cleanup failure, got %v", err)
 	}
+	// The provider is stopped by then, so the message must not say that
+	// nothing happened.
+	if !strings.Contains(err.Error(), "is stopped") || strings.Contains(err.Error(), "nothing was removed") {
+		t.Errorf("error = %q, want the steps already done", err)
+	}
 	if !f.filesPresent() {
 		t.Fatal("removed provider files after cleanup failure")
 	}
