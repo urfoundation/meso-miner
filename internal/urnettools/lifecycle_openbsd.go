@@ -1,6 +1,7 @@
 package urnettools
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,13 +47,17 @@ func openbsdRequireRcScript(p Provider, service string) error {
 }
 
 // openbsdServicePID uses the rc.d runfile and the same process match as rc.subr.
+// Zero is a stopped service, -1 one whose state is not known.
 var openbsdServicePID = func() int {
 	data, err := os.ReadFile("/var/run/rc.d/urnetwork")
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return 0
 	}
+	if err != nil {
+		return -1
+	}
 	return openbsdManagedPID(string(data), func(table, pattern string) ([]byte, error) {
-		return execWithTimeout(5*time.Second, "pgrep", "-T", table, "-xf", pattern)
+		return openbsdLookupResult(execWithTimeout(5*time.Second, "pgrep", "-T", table, "-xf", pattern))
 	})
 }
 
@@ -111,8 +116,16 @@ func setAutoStart(p Provider, on bool) error {
 func cleanupLifecycle(p Provider) { _ = cleanupOpenBSDLifecycle(p) }
 
 // The process was already stopped and checked by stopProviderUnixBeforeUninstall.
+// A provider that was started by hand has no service to disable, so only its
+// update schedule goes. An installed service is not its own and stays.
 func cleanupOpenBSDLifecycle(p Provider) error {
-	if p.Supervisor != "openbsd-rcd" || openbsdServicePID() != 0 {
+	if p.Supervisor != "openbsd-rcd" {
+		if err := removeBSDUpdateCron(p); err != nil {
+			return fmt.Errorf("remove auto-update cron entry: %w", err)
+		}
+		return nil
+	}
+	if openbsdServicePID() != 0 {
 		return fmt.Errorf("service identity is not a stopped managed provider; refusing cleanup")
 	}
 	service := bsdRcServiceName(p.Binary)
