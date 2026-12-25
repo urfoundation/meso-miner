@@ -1,6 +1,7 @@
 package urnettools
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,13 +47,17 @@ func openbsdRequireRcScript(p Provider, service string) error {
 }
 
 // openbsdServicePID uses the rc.d runfile and the same process match as rc.subr.
+// Zero is a stopped service, -1 one whose state is not known.
 var openbsdServicePID = func() int {
 	data, err := os.ReadFile("/var/run/rc.d/urnetwork")
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return 0
 	}
+	if err != nil {
+		return -1
+	}
 	return openbsdManagedPID(string(data), func(table, pattern string) ([]byte, error) {
-		return execWithTimeout(5*time.Second, "pgrep", "-T", table, "-xf", pattern)
+		return openbsdLookupResult(execWithTimeout(5*time.Second, "pgrep", "-T", table, "-xf", pattern))
 	})
 }
 
