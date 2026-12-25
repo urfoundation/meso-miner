@@ -2911,21 +2911,34 @@ openrc_finalize_root_paths ()
         openrc_state_target="$(readlink -f "$openrc_home/.urnetwork" 2>/dev/null || true)"
         case "$openrc_state_target" in
             "$openrc_home"/*)
-                ${SUDO:-} mkdir -p "$openrc_state_target" 2>/dev/null || true
-                ${SUDO:-} chown "$openrc_user" "$openrc_state_target" || pr_warn "Could not set state ownership; run: sudo chown '%s' '%s'" "$openrc_user" "$openrc_state_target"
+                if ! ${SUDO:-} mkdir -p "$openrc_state_target"; then
+                    pr_err "Could not create state directory; run: sudo mkdir -p '%s'" "$openrc_state_target"
+                    return 1
+                fi
+                if ! ${SUDO:-} chown "$openrc_user" "$openrc_state_target"; then
+                    pr_err "Could not set state ownership; run: sudo chown '%s' '%s'" "$openrc_user" "$openrc_state_target"
+                    return 1
+                fi
                 ;;
             *)
                 if [ -z "$openrc_state_target" ]; then
-                    pr_warn "%s/.urnetwork is a DANGEROUS symlink (unresolvable); refusing to change ownership through it" "$openrc_home"
+                    pr_err "%s/.urnetwork is a DANGEROUS symlink (unresolvable); refusing to change ownership through it" "$openrc_home"
                 else
-                    pr_warn "%s/.urnetwork points OUTSIDE the home (%s) — refusing to change ownership through it" "$openrc_home" "$openrc_state_target"
+                    pr_err "%s/.urnetwork points OUTSIDE the home (%s) — refusing to change ownership through it" "$openrc_home" "$openrc_state_target"
                 fi
-                pr_warn "remove the symlink and re-run the installer, or chown the target yourself"
+                pr_err "remove the symlink and re-run the installer, or chown the target yourself"
+                return 1
                 ;;
         esac
     else
-        ${SUDO:-} mkdir -p "$openrc_home/.urnetwork" 2>/dev/null || true
-        ${SUDO:-} chown "$openrc_user" "$openrc_home/.urnetwork" || pr_warn "Could not set state ownership; run: sudo chown '%s' '%s'" "$openrc_user" "$openrc_home/.urnetwork"
+        if ! ${SUDO:-} mkdir -p "$openrc_home/.urnetwork"; then
+            pr_err "Could not create state directory; run: sudo mkdir -p '%s/.urnetwork'" "$openrc_home"
+            return 1
+        fi
+        if ! ${SUDO:-} chown "$openrc_user" "$openrc_home/.urnetwork"; then
+            pr_err "Could not set state ownership; run: sudo chown '%s' '%s/.urnetwork'" "$openrc_user" "$openrc_home"
+            return 1
+        fi
     fi
 
     # Create the log targets in /var/log, OWNED BY THE SERVICE USER.
@@ -2941,14 +2954,26 @@ openrc_finalize_root_paths ()
     # service user, so they cannot create, rename or replace a name in it - a
     # symlink planted there is impossible. All they can do is write the log file
     # they were given, which is what a log is for.
-    ${SUDO:-} mkdir -p /var/log 2>/dev/null || true
+    if ! ${SUDO:-} mkdir -p /var/log; then
+        pr_err "Could not create /var/log directory; run: sudo mkdir -p /var/log"
+        return 1
+    fi
     for openrc_log in /var/log/urnetwork.log /var/log/urnetwork.err; do
         if [ ! -e "$openrc_log" ]; then
-            ${SUDO:-} touch "$openrc_log" 2>/dev/null || pr_warn "could not create %s" "$openrc_log"
+            if ! ${SUDO:-} touch "$openrc_log"; then
+                pr_err "Could not create %s; run: sudo touch '%s'" "$openrc_log" "$openrc_log"
+                return 1
+            fi
         fi
     done
-    ${SUDO:-} chown "$openrc_user" /var/log/urnetwork.log /var/log/urnetwork.err || pr_warn "Could not set log ownership; run: sudo chown '%s' /var/log/urnetwork.log /var/log/urnetwork.err" "$openrc_user"
-    ${SUDO:-} chmod 0644 /var/log/urnetwork.log /var/log/urnetwork.err || pr_warn "Could not set log modes; run: sudo chmod 0644 /var/log/urnetwork.log /var/log/urnetwork.err"
+    if ! ${SUDO:-} chown "$openrc_user" /var/log/urnetwork.log /var/log/urnetwork.err; then
+        pr_err "Could not set log ownership; run: sudo chown '%s' /var/log/urnetwork.log /var/log/urnetwork.err" "$openrc_user"
+        return 1
+    fi
+    if ! ${SUDO:-} chmod 0644 /var/log/urnetwork.log /var/log/urnetwork.err; then
+        pr_err "Could not set log modes; run: sudo chmod 0644 /var/log/urnetwork.log /var/log/urnetwork.err"
+        return 1
+    fi
 
     # Stage the root-owned tool the weekly cron will execute (see the function
     # comment: root must never exec anything reachable through a user-writable
@@ -2964,7 +2989,7 @@ openrc_finalize_root_paths ()
     # package, but the rule is harmless to install even before that package
     # exists, so write it unconditionally.
     if [ -d /etc/logrotate.d ]; then
-        ${SUDO:-} tee /etc/logrotate.d/urnetwork > /dev/null <<'ROTATE'
+        if ${SUDO:-} tee /etc/logrotate.d/urnetwork > /dev/null <<'ROTATE'
 /var/log/urnetwork.log /var/log/urnetwork.err {
     weekly
     rotate 4
@@ -2976,7 +3001,11 @@ openrc_finalize_root_paths ()
     delaycompress
 }
 ROTATE
-        ${SUDO:-} chmod 0644 /etc/logrotate.d/urnetwork 2>/dev/null || true
+        then
+            ${SUDO:-} chmod 0644 /etc/logrotate.d/urnetwork || pr_warn "Could not set mode on /etc/logrotate.d/urnetwork; run: sudo chmod 0644 /etc/logrotate.d/urnetwork"
+        else
+            pr_warn "Could not write /etc/logrotate.d/urnetwork"
+        fi
     fi
 }
 
