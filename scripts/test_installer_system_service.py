@@ -768,7 +768,7 @@ echo "rc=$?"
 
     def test_a_failed_setup_restores_the_user_service_and_continues(self):
         start = SCRIPT.index('    if [ "$system_service" -eq 1 ]; then\n        if ! setup_system_service')
-        end = SCRIPT.index("        install_openrc_units\n", start)
+        end = SCRIPT.index("        install_openrc_units", start)
         block = SCRIPT[start:SCRIPT.rindex("\n    if ", start, end)]
         for offered in ("0", "1"):
             with self.subTest(offered=offered), tempfile.TemporaryDirectory() as tmp:
