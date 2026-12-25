@@ -48,7 +48,7 @@ func TestOpenBSDBareCleanupRemovesOnlyCron(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(got), "0 2 * * * other\n") || strings.Contains(string(got), "auto-update") {
+			if string(got) != "# mine\n\n0 2 * * * other\n" {
 				t.Fatalf("unexpected crontab: %q", got)
 			}
 		})
