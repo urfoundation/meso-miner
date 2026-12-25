@@ -38,7 +38,14 @@ ensure_extender_cap ()
                 printf "WARNING: blocked file has other capabilities or unrecognized flags; refusing to remove them\n" >&2
                 return 1
             fi
-            if ! command -v setcap >/dev/null 2>&1 || ! ${SUDO:-} setcap -r "$cap_file" 2>/dev/null || cap_present; then
+            if ! command -v setcap >/dev/null 2>&1; then
+                printf "WARNING: setcap tool not found; could not remove blocked file capability; provider may not start\n" >&2
+                return 1
+            fi
+            if ! setcap_out=$(${SUDO:-} setcap -r "$cap_file" 2>&1) || cap_present; then
+                if [ -n "$setcap_out" ]; then
+                    printf "WARNING: setcap -r failed: %s\n" "$setcap_out" >&2
+                fi
                 printf "WARNING: could not remove blocked file capability; provider may not start\n" >&2
                 return 1
             fi
@@ -49,8 +56,13 @@ ensure_extender_cap ()
     if cap_present; then
         return 0
     fi
-    if command -v setcap >/dev/null 2>&1 && ${SUDO:-} setcap cap_net_bind_service=+ep "$cap_file" 2>/dev/null && cap_present; then
-        return 0
+    if command -v setcap >/dev/null 2>&1; then
+        if setcap_err=$(${SUDO:-} setcap cap_net_bind_service=+ep "$cap_file" 2>&1) && cap_present; then
+            return 0
+        fi
+        if [ -n "$setcap_err" ] && [ "${2:-}" != "quiet" ]; then
+            printf "WARNING: setcap failed: %s\n" "$setcap_err" >&2
+        fi
     fi
     # The install path passes "quiet": it explains the missing capability once, in
     # the extender notice, instead of printing the same warning twice.

@@ -15,6 +15,9 @@ INSTALLER = Path(__file__).resolve().parent / "Provider_Install_Linux.sh"
 
 def function(name):
     script = INSTALLER.read_text()
+    if name == "ensure_extender_cap":
+        start = script.index("ensure_extender_cap ()\n(\n")
+        return script[start:script.index("\n)\n", start) + 3]
     marker = name + ("() {\n" if name == "firewall_hint" else " ()\n{\n")
     start = script.index(marker)
     if name == "do_optimize":
@@ -463,6 +466,16 @@ openrc_stage_root_owned_tool() { return 1; }
         self.assertIn("log denied", result.stderr)
         self.assertIn("sudo chown 'alice' /var/log/urnetwork.log /var/log/urnetwork.err", result.stdout)
         self.assertNotIn("Staged the auto-update tool", result.stdout)
+
+    def test_ensure_extender_cap_failure_exposes_error(self):
+        harness = '''
+uname() { printf 'Linux\\n'; }
+awk() { case "$*" in *CapBnd*) return 0 ;; *) return 1 ;; esac; }
+setcap() { printf 'setcap: Operation not permitted\\n' >&2; return 1; }
+''' + function("ensure_extender_cap") + '\nensure_extender_cap /opt/urnetwork/bin/urnetwork\n'
+        result = subprocess.run(["sh", "-c", harness], text=True, capture_output=True)
+        self.assertIn("WARNING: setcap failed: setcap: Operation not permitted", result.stderr)
+        self.assertIn("WARNING: extender capability missing or unverified", result.stderr)
 
     def test_linger_success_is_verified(self):
         harness = '''
