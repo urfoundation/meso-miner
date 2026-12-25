@@ -82,6 +82,28 @@ remove_tool_links "$bindir"
 assert_eq "0" "$([ -L "$bindir/provider" ] && echo 1 || echo 0)" "openbsd: remove_tool_links removes our provider link"
 assert_eq "0" "$([ -L "$bindir/urnet-tools" ] && echo 1 || echo 0)" "openbsd: remove_tool_links removes our urnet-tools link"
 
+# 8. A failed link creation fails the helper and leaves no partial link.
+bindir2="$tmpd/local-bin2"
+mkdir -p "$bindir2"
+priv() { case "$1" in ln) return 1 ;; *) command "$@" ;; esac; }
+out="$(link_tool "$bindir2" 2>&1)"
+assert_eq "1" "$?" "openbsd: link_tool fails when ln fails"
+assert_eq "0" "$([ -e "$bindir2/provider" ] && echo 1 || echo 0)" "openbsd: failed link leaves no provider name"
+case "$out" in
+    *"provider binary was not replaced"*) pass "openbsd: link failure names the outcome" ;;
+    *) fail "openbsd: link failure names the outcome" ;;
+esac
+priv() { command "$@"; }
+
+# 9. proxy summary forwards to the top-level summary command.
+tool_bin="$tmpd/fake-tool"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*"\n' > "$tool_bin"
+chmod 755 "$tool_bin"
+require_tool() { return 0; }
+assert_eq "summary --unit x" "$(do_proxy summary --unit x)" "openbsd: proxy summary delegates to summary"
+assert_eq "proxy refresh" "$(do_proxy refresh)" "openbsd: proxy refresh delegates to proxy refresh"
+assert_eq "1" "$(do_proxy bogus >/dev/null 2>&1; echo $?)" "openbsd: unknown proxy action is refused"
+
 if [ "$fails" -ne 0 ]; then
     printf 'FAILED (%d failures)\n' "$fails"
     exit 1

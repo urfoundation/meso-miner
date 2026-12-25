@@ -385,11 +385,17 @@ priv_rm() {
     return 0
 }
 
-# Create staging files exclusively so planted links cannot redirect writes.
+# stage_file <src> <dst> creates dst exclusively (noclobber, O_EXCL) and copies
+# src into it as root. A plain `cp` follows a symlink planted at dst and
+# overwrites its target, and cat with noclobber refuses an existing name.
 stage_file() {
     priv sh -c 'set -C; cat "$1" > "$2"' stage_file "$1" "$2"
 }
 
+# secure_install_dirs makes the install directories root-owned and not
+# writable by anyone else BEFORE any privileged write lands in them. A tree
+# left writable by the service user could otherwise hold a planted symlink
+# at a staging name, and the later permission gate cannot undo that write.
 secure_install_dirs() {
     for _d in "$install_path" "$install_path/bin"; do
         if [ -L "$_d" ]; then
@@ -400,11 +406,22 @@ secure_install_dirs() {
             pr_err "could not make %s root-owned" "$_d"
             return 1
         fi
-        priv chmod 755 "$_d" || return 1
-        [ "$(stat -f '%u %Lp' "$_d" 2>/dev/null)" = "0 755" ] || return 1
+        priv chmod 755 "$_d" || { pr_err "could not chmod 755 %s" "$_d"; return 1; }
+        if [ "$(stat -f '%u %Lp' "$_d" 2>/dev/null)" != "0 755" ]; then
+            pr_err "%s is not root-owned with mode 755" "$_d"
+            return 1
+        fi
     done
-    _links=$(priv find "$install_path" -type l -print) || return 1
-    [ -z "$_links" ] || { pr_err "symlink in install tree: %s" "$_links"; return 1; }
+    # Anything planted earlier is refused here. The directories are root-only
+    # now, so nothing can appear after this scan.
+    _links=$(priv find "$install_path" -type l -print) || {
+        pr_err "could not scan %s for symlinks" "$install_path"
+        return 1
+    }
+    if [ -n "$_links" ]; then
+        pr_err "symlink in install tree; refusing to continue: %s" "$_links"
+        return 1
+    fi
 }
 
 install_cleanup() {
@@ -477,8 +494,10 @@ link_tool() {
             pr_warn "%s exists and is not a symlink; leaving it alone" "$_link"
             continue
         fi
-        priv ln -sfn "$install_path/bin/$_target" "$_link" ||
-            pr_warn "Could not link %s; run: ln -sf %s %s" "$_link" "$install_path/bin/$_target" "$_link"
+        priv ln -sfn "$install_path/bin/$_target" "$_link" || {
+            pr_err "Could not link %s; provider binary was not replaced" "$_link"
+            return 1
+        }
     done
 }
 
@@ -950,7 +969,7 @@ do_install() {
     tool_asset="urnet-tools-openbsd-$goarch"
     tool_digest="$(get_asset_digest_from_api_response "$release_json" "$tool_asset")"
     if [ -z "$tool_digest" ]; then
-        pr_err "Cannot verify urnet-tools: release %s publishes no readable sha256 digest for '%s'" "$tag" "$tool_asset"
+        pr_err "Cannot verify urnet-tools: release %s publishes no readable sha256 digest for '%s'; no binary was replaced" "$tag" "$tool_asset"
         exit 1
     fi
     if ! http_fetch "https://github.com/urfoundation/meso-miner/releases/download/$tag/$tool_asset" "$tmpdir/$tool_asset" 2>/dev/null; then
@@ -1034,7 +1053,7 @@ do_install() {
 
     priv mv -f "$staged_tool" "$install_path/bin/urnet-tools" || { pr_err "Failed to install urnet-tools"; exit 1; }
     staged_tool=""
-    link_tool
+    link_tool || { rm -rf "$tmpdir"; exit 1; }
     priv mv -f "$staged" "$provider_bin" || {
         pr_err "Failed to install binary"
         priv_rm "$staged"
@@ -1439,7 +1458,8 @@ do_session() {
 do_proxy() {
     require_tool || return 1
     case "${1:-}" in
-        refresh|remove-dead|summary) "$tool_bin" proxy "$@" ;;
+        summary) shift; "$tool_bin" summary "$@" ;;
+        refresh|remove-dead) "$tool_bin" proxy "$@" ;;
         *) pr_err "Usage: urnet-tools proxy <refresh|remove-dead|summary>"; return 1 ;;
     esac
 }
