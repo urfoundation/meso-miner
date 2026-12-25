@@ -39,7 +39,7 @@
 - **The extender runs the camouflage role and can refill its directory from seed mirrors.** `urnet-tools set extender-camouflage on|off` (default on, splice off) and `set extender-seed-mirrors <url[@ip]>,...` (default none). The bundled borrowed-name list is empty, so no camouflage key is published yet. A seed refills the directory and does not by itself restore a blocked platform connection. A wrong host clock is corrected from the platform's answers.
 - **The extender asks the home router to forward its ports** by PCP, NAT-PMP or UPnP IGD, for TCP 443, UDP 443 and UDP 4053. The mappings follow the carriers that are bound. `urnet-tools extender status` shows a `Port mapping` row. It is on by default. `URNETWORK_PORT_MAPPING=0` or `provider provide --no-port-mapping` turns it off.
 - The per-source TCP and UDP flow limit is enforced when a new flow is admitted, and an evicted flow leaves the live flow count.
-- The control socket directory is secured before the socket is bound.
+- On Unix systems the state directory is now set to mode 0700 before the control socket is created in it, when the user running the provider owns the directory.
 - `proxy.state` says why a proxy is not running. Pressure and thrash lines are kept in the important log.
 - The provider keeps the client limit close totals in the important log.
 - `events.log` no longer holds a blank line after each entry.
