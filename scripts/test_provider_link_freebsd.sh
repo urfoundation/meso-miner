@@ -129,6 +129,33 @@ link_provider
 remove_provider_link
 assert_eq "0" "$([ -L "$install_path/bin/provider" ] && echo 1 || echo 0)" "freebsd: remove_provider_link removes our link"
 
+# 9. The running-pid scan finds the provider even before daemon(8) drops to
+#    the service user, so a password-protected noread pidfile still resolves.
+rcbody="$tmpd/rcbody"
+write_rc_script_body alice > "$rcbody"
+awk '/^urnetwork_running_pid\(\)/{show=1} show{print} show&&/^}$/{exit}' "$rcbody" > "$tmpd/running_pid.sh"
+pid_fn="$(cat "$tmpd/running_pid.sh")"
+if [ -n "$pid_fn" ]; then
+    out="$(sh -c '
+provider_bin="$1"
+pidfile="$2"
+daemon="/usr/sbin/daemon"
+urnetwork_user=alice
+ps() {
+    case "$1" in
+        -p) return 1 ;;
+        -axo) printf "4242 %s provide\n" "$provider_bin" ;;
+        -U) return 0 ;;
+    esac
+}
+. "$3"
+urnetwork_running_pid
+' sh "$provider_bin" "$tmpd/missing.pid" "$tmpd/running_pid.sh" 2>&1)"
+    assert_eq "4242" "$out" "freebsd: running-pid scan sees the provider before the user switch"
+else
+    fail "freebsd: running-pid scan helper was not generated"
+fi
+
 if [ "$fails" -ne 0 ]; then
     printf 'FAILED (%d failures)\n' "$fails"
     exit 1
