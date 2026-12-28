@@ -5,12 +5,18 @@
 - Root uninstall with `sudo` on macOS and FreeBSD accepts the state under `$HOME` of a stopped install. A symlinked `/usr/local` or `/opt` that only root can change is followed. A relative or unclean binary path is left in place with a warning and the rest is still removed.
 - Root uninstall on Unix removes a binary outside the provider's home only when it is a provider build. A process is found by its name, which any user can set.
 
+### Provider identities
+
+- A running slot can recover a client removed on the website. It renews the same ID first and saves a replacement before it rebuilds the session. Use `urnet-tools set identity-self-heal off` to disable replacement.
+
 - **Top 200 spots need no command.** When a network claims a Top 200 spot from the app, a chosen provider checks the fleet binding and signs it with its own client key. The fleet hotkey is never on the host. `--no-fleet-auto-sign` or `URNETWORK_FLEET_AUTO_SIGN=0` turns it off. `provider fleet leave` ends a binding, and `provider fleet reset` accepts a changed coldkey or hotkey. A running provider asks the platform about its network at random times, at most every ten minutes.
 
 - **IPv6 traffic per proxy is saved.** The IPv6 part of each proxy's totals now survives restarts. `proxy_traffic.state` shows it in the `IPV6 BILLABLE` and `IPV6 TOTAL` columns, and the urtop IPv4 / IPv6 page shows the billable sum for proxies and, apart from it, for the direct connection. That line and the log count a failed IPv6 dial only when the proxy is known to reach IPv6. Traffic from before this version counts as IPv4.
 - **Count of users' IPv6 connections through proxies.** The provider counts how many worked, failed, and were rescued because a user's IPv6 dial is now always tried. It shows on the urtop IPv4 / IPv6 page, in `/metrics` as `urnet_client_ipv6_*`, and in the important log as `[ipv6][client]`. The counts survive restarts.
 - **The proxy traffic report shows IPv6 per proxy.** `urnet-tools proxy traffic` adds IPv6 billable and total columns. The totals survive restarts.
 - **Fewer DNS lookups from the proxy UDP check.** The IPv4 address of the STUN server is kept for 60 seconds. An unanswered check looks it up again early.
+- **Quiet log level (opt-in).** `urnet-tools set log-level quiet` (or `URNETWORK_LOG_LEVEL=quiet`) hides the successful `[net][s]select` lines, `[contract] acquired`, `closed` and `checkpointed`, `contract set`, the per-tag pool lines and the per-proxy `[traffic]` lines, live, with no restart. A `[health][backend]` summary every 5 minutes replaces them, at `quiet` only. A warning when a proxy has no good backend request shows at both levels, and at `normal` it is coalesced to at most one warning and one recovery line every 5 minutes. Errors, warnings and state changes stay. The default stays `normal`.
+
 - **urtop shows how many bytes are moved for each billable byte.** The Total traffic panel title adds `wire 1.8× billable`, both directions together over the graph window. It is left out when almost nothing billable is moving or the title does not fit.
 
 - **urtop shows the proxies held by the platform beside the heatmap counts.** The Health heatmap legend adds `<n> held by the platform` when the platform's client limit is holding any, hidden at zero and shortened to `<n> held` or dropped on a narrow panel so the state counts stay readable.
