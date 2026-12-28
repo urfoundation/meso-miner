@@ -4689,6 +4689,9 @@ func provide(opts docopt.Opts) {
 				// what the platform said of that token, shared by this slot's loops
 				// that post with it and by no other slot
 				extenderTokenRefusal := connect.NewExtenderTokenRefusal()
+				// a refused extender post asks for a renewal at once, as a refused
+				// transport connection does
+				wireExtenderTokenRefusalRenewal(extenderTokenRefusal, extenderJwt.Get, refused)
 				onRenewed := extenderJwt.Set
 				if isNative && proxySettings == nil {
 					onRenewed = func(byJwt string) {
