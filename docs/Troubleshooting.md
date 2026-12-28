@@ -230,6 +230,18 @@ On a host with many proxies, most log bytes are `[net][s]select`, `[contract]` a
 
 Errors, warnings and state changes still show. To check one proxy in detail, use `normal` for a short time.
 
+We do not recommend `quiet` while you are troubleshooting. It hides lines that can help find the problem. Run `urnet-tools set log-level normal` first.
+
+---
+
+## Proxies are missing or earn nothing
+
+Run `urnet-tools proxy doctor`. It reads the state files and says why proxies are missing or earn nothing. The first line is the verdict. The next line says what to do. It changes nothing in the provider.
+
+- In a terminal, the doctor may ask the platform about idle proxies. It saves those answers for 6 hours.
+- Use `urnet-tools proxy doctor --json` for a script.
+- For the full command reference, see [urnet-tools](urnet-tools-go.md#proxy-doctor-proxy-doctor).
+
 The `[health][backend]` warning when a proxy stops reaching the backend shows at both log levels. At `normal` it comes at most once every 5 minutes.
 
 If you see `[health][backend] ... no good backend request`, the named proxy failed 3 or more requests in 5 minutes and none worked. Read the error at the end of the line:

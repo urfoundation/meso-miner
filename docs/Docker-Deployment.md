@@ -568,6 +568,23 @@ Under Pelican (`PELICAN=yes`), the self-update checks in `start_nightly.sh` and 
 
 The egg ships with automated CI checks (`docker/scripts/test_pelican_gates.sh` for egg JSON structure, variable contracts, and PELICAN-gate behavior; `docker/scripts/test_pelican_smoke.sh` for a full boot smoke test against a fake provider binary). For a real-panel import walkthrough and log output to expect, see `pelican/README.md`.
 
+## ⚙️ Settings for the Container
+
+Set these with `-e` when you create the container, or in the `environment:` list of Compose. The provider reads them at start. The container passes them through unchanged.
+
+| Variable | Default | What it does |
+| :--- | :--- | :--- |
+| `URNETWORK_LOG_LEVEL` | `normal` | Sets the startup log level. Use `quiet` to hide the request, contract and per-proxy traffic lines. We do not recommend `quiet` while you are troubleshooting. It hides lines that can help find the problem. A log level saved with `urnet-tools set log-level` wins over this variable. |
+| `URNETWORK_PORT_MAPPING` | `on` | Set to `0` to stop the router port mapping for the extender. See [Router port mapping](Extender.md#router-port-mapping). |
+| `URNETWORK_FLEET_AUTO_SIGN` | `on` | Set to `0` to stop automatic signing of a Top 200 fleet binding. |
+| `URNETWORK_IDENTITY_SELF_HEAL` | on | Set to `0` to keep client replacement off at start. |
+| `URNETWORK_NO_RELEASE_CHECK` | off | Set to `1` to stop the release check that writes the update warning to the log. |
+
+Docker passes these values when the container starts. To change one, stop the container, create it again with the new `-e` value, and keep the `/root/.urnetwork` volume.
+
+> [!NOTE]
+> Inside a container, `urnet-tools set <key>` writes a file named after the key in `/root/.urnetwork`. Use the `-e` variables above for these settings. A container never updates itself. See [Automatic Updates](#-automatic-updates).
+
 ## 🧾 Startup Checks and Debug Output
 
 These checks apply to `ghcr.io/urfoundation/meso-miner:latest`. The state directory in the container is `$HOME/.urnetwork` (`/root/.urnetwork`), and an optional proxy list is read from `/app/proxy.txt`.

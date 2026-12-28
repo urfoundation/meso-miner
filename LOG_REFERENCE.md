@@ -1028,6 +1028,14 @@ An hourly retry sweep is performed to wake stalled transports. This marker logs 
 
 The default log level is `normal`. `urnet-tools set log-level quiet` hides the lines that fill most of a large log. The change is live. `urnet-tools set log-level normal` brings them back. `URNETWORK_LOG_LEVEL=quiet` sets it at start. A saved setting wins over the variable.
 
+We do not recommend `quiet` while you are troubleshooting. It hides lines that can help find the problem. Run `urnet-tools set log-level normal` first.
+
+When the level changes, the provider writes one line:
+
+| Message | Meaning |
+| :--- | :--- |
+| `[control] log level quiet: per-request and per-contract lines are hidden. Errors and state changes stay.` | The level is `quiet`. The `[health][backend]` summary comes every 5 minutes. |
+
 On a sample of about 22 minutes from a host with about 2000 proxies, the hidden lines were about 94% of the log bytes.
 
 Errors, warnings and state changes are never hidden. A failed `[net][s]select` line stays (it is rate limited as before). `[contract] denied` and `[contract]oob err` stay. Proxy up, down, degraded, recovered, held and identity refused lines stay.
@@ -1121,7 +1129,7 @@ The selector tracks per-strategy success rates and prefers whichever is most rel
 
 ## 📡 Relay Traffic Rates
 
-With `log-level quiet` the per-proxy `[traffic]` lines are hidden. The `total` line stays.
+With `log-level quiet` the per-proxy `[traffic]` lines are hidden. The `total` line stays. We do not recommend `quiet` while you are troubleshooting. It hides lines that can help find the problem.
 
 ```
 [traffic] total rx=2.3 MB/s tx=0.8 MB/s clients=1 active_proxies=2 billable_today=1.5 GB earning=yes
@@ -1676,6 +1684,7 @@ Goroutine and heap profiles taken on the way into a stall (see [Configuration](d
 | `WARNING: extender capability blocked by the process bounding set` | The process cannot apply the bind capability within its current bounding set. Check the host or container capability configuration. |
 | `WARNING: blocked file has other capabilities or unrecognized flags; refusing to remove them` | Removing the blocked bind capability could erase other file capabilities. The shell installer stops rather than remove them. |
 | `WARNING: could not remove blocked file capability; provider may not start` | The shell installer could not remove the blocked capability. It stops the update; inspect the file capabilities and permissions before retrying. |
+| `provider <tag> is out, and this provider runs <build>` | A newer release exists and nothing installs it. The provider checks two minutes after start and every six hours. A container gets a note to pull a new image. A package manager gets a note to update with that tool. Set `URNETWORK_NO_RELEASE_CHECK=1` to stop the check. |
 | `[metrics] disabled by URNETWORK_METRICS` | The environment disables the Prometheus listener. |
 | `[metrics] enabling Prometheus /metrics on` | Startup is attempting to bind the environment-selected address or automatic setting. A following `[metrics] listener failed:` reports a bind failure. |
 
@@ -1697,6 +1706,9 @@ A provider keeps one client login per proxy in `~/.urnetwork/.client_jwts.json` 
 | `[identity] progress: ...` | How many slots have been confirmed missing, how many received a stored replacement, and how many are waiting in line now. |
 | `[identity] ... replacement deferred` | The slot keeps its saved login and waits in line or for a refusal hold. The reason can be a hold, a shared create turn, a changed owner, the attempt budget or a storage error. The provider retries automatically. |
 | `[identity] ... stored replacement` | The new client login is on disk. Only this session restarts. |
+| `[identity] new client requests paused for <time> after a platform refusal` | The platform refused a new client. The provider makes no new client requests for that time. The hold starts at 5 minutes and doubles while refusals continue, up to 1 hour. |
+| `[auth] account token expired: new and renewing slots are parked, slots with a valid client token keep running until it expires. ACTION: ...` | The account sign-in token has expired. New and renewing slots wait. Slots with a valid client token keep running until that token expires. Sign in again with `urnetwork auth -f`. No restart is needed. |
+| `account token expired and no stored client token can be used, so nothing can run.` | The provider exits with code 78. No slot can run. Sign in again, then start the provider. |
 | `[jwt-renew] ... renewal failed` | The provider keeps the login and retries. An HTTP error alone cannot remove it. |
 | `[jwt-renew] ... cannot read account JWT` | Check that the provider can read its account file. |
 | `[proxy][identity] ... split into N identities on adoption` | Older state was stored under a bare address, and several proxy accounts now share that address. Exactly one identity (the smallest key) inherits the history; the others start fresh. Earnings and slow-retry state use the same rule, with `earnings for ...` or `slow-retry state for ...` in the line. |

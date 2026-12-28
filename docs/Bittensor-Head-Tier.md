@@ -12,6 +12,8 @@ A network can claim a Top 200 spot from the URnetwork app. Its providers need no
 
 **What the provider does.** While the server says binding is closed, a provider only reads its network's payout consent and asks about once a week whether there is anything to do. While binding is open it asks a few times a day, at random times. The server chooses the devices, at most 7 for a fleet. A chosen provider signs its binding by itself with the client key it already holds, saves the result and sends the signature. The fleet hotkey is never on the host.
 
+**No command needed.** A running provider asks for its binding and signs it by itself, on by default. A claim from the URnetwork app needs no command on the host. To opt out, start with `--no-fleet-auto-sign` or set `URNETWORK_FLEET_AUTO_SIGN=0`.
+
 **What it checks first.** A provider signs only a binding that:
 
 - names its own client id and client key,
