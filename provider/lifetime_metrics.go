@@ -45,6 +45,9 @@ type lifetimeMetrics struct {
 	ProxiesLost   uint64 `json:"proxies_lost"`
 	BillableBytes uint64 `json:"billable_bytes"`
 	MovedBytes    uint64 `json:"moved_bytes"`
+	// TLSOnlyPeers counts peers, not sessions: peers served and gone without
+	// end to end encryption.
+	TLSOnlyPeers uint64 `json:"tls_only_peers"`
 
 	// Since is when these totals began accumulating, so a log line can say
 	// what "all-time" actually covers. It is written once, when the store is
@@ -80,7 +83,7 @@ type lifetimeMetrics struct {
 
 	path            string
 	dirty           bool
-	committed       [8]uint64
+	committed       [9]uint64
 	trafficEpoch    uint64
 	lastFlush       time.Time
 	lastSavedAt     time.Time // saved_at of this process's last committed state
@@ -102,6 +105,8 @@ type persistedLifetimeMetrics struct {
 	ProxiesRecov  uint64 `json:"proxies_recovered"`
 	ProxiesLost   uint64 `json:"proxies_lost"`
 	BillableBytes uint64 `json:"billable_bytes"`
+	// Absent in a record from an older build; the committed floor keeps it.
+	TLSOnlyPeers uint64 `json:"tls_only_peers,omitempty"`
 	// The traffic fields arrived after this store was already in the field,
 	// so they are optional: a record written before them, or by an older
 	// process that re-serializes without what it does not model, must read
@@ -150,7 +155,7 @@ func (p persistedLifetimeMetrics) clientCount(fallback uint64, fallbackSince tim
 // committed values for traffic fields the record does not carry. An absent
 // field means the writer did not know it, not that the counter is zero: taking
 // the zero would drop a handed-off moved total and roll the epoch back.
-func (p persistedLifetimeMetrics) mergeTotals(movedFallback, epochFallback uint64) ([8]uint64, uint64) {
+func (p persistedLifetimeMetrics) mergeTotals(movedFallback, epochFallback uint64) ([9]uint64, uint64) {
 	moved, epoch := movedFallback, epochFallback
 	if p.MovedBytes != nil {
 		moved = *p.MovedBytes
@@ -158,9 +163,9 @@ func (p persistedLifetimeMetrics) mergeTotals(movedFallback, epochFallback uint6
 	if p.TrafficEpoch != nil {
 		epoch = *p.TrafficEpoch
 	}
-	return [8]uint64{
+	return [9]uint64{
 		p.PQEOpens, p.ClasOpens, p.ContractsUp, p.ContractsDeny,
-		p.ProxiesRecov, p.ProxiesLost, p.BillableBytes, moved,
+		p.ProxiesRecov, p.ProxiesLost, p.BillableBytes, moved, p.TLSOnlyPeers,
 	}, epoch
 }
 
@@ -225,7 +230,7 @@ func lifetimeTimeMatches(persisted string, at time.Time) bool {
 // holdsMerged reports whether the record on disk already carries exactly the
 // totals and dates a flush would write. Such a flush skips the write, so an
 // uncertain-commit retry a peer already completed costs one directory sync.
-func (p persistedLifetimeMetrics) holdsMerged(merged [8]uint64, epoch uint64, since time.Time, sinceApprox bool, trafficSince time.Time, trafficApprox bool, movedSince time.Time, movedApprox bool, clients uint64, clientsSince time.Time) bool {
+func (p persistedLifetimeMetrics) holdsMerged(merged [9]uint64, epoch uint64, since time.Time, sinceApprox bool, trafficSince time.Time, trafficApprox bool, movedSince time.Time, movedApprox bool, clients uint64, clientsSince time.Time) bool {
 	if p.MovedBytes == nil || *p.MovedBytes != merged[7] || p.TrafficEpoch == nil || *p.TrafficEpoch != epoch {
 		return false
 	}
@@ -233,7 +238,8 @@ func (p persistedLifetimeMetrics) holdsMerged(merged [8]uint64, epoch uint64, si
 		return false
 	}
 	if p.PQEOpens != merged[0] || p.ClasOpens != merged[1] || p.ContractsUp != merged[2] || p.ContractsDeny != merged[3] ||
-		p.ProxiesRecov != merged[4] || p.ProxiesLost != merged[5] || p.BillableBytes != merged[6] {
+		p.ProxiesRecov != merged[4] || p.ProxiesLost != merged[5] || p.BillableBytes != merged[6] ||
+		p.TLSOnlyPeers != merged[8] {
 		return false
 	}
 	return p.SinceApprox == sinceApprox && lifetimeTimeMatches(p.Since, since) &&
@@ -316,6 +322,7 @@ func loadLifetimeMetrics(path string) *lifetimeMetrics {
 	lm.ProxiesRecov = persisted.ProxiesRecov
 	lm.ProxiesLost = persisted.ProxiesLost
 	lm.BillableBytes = persisted.BillableBytes
+	lm.TLSOnlyPeers = persisted.TLSOnlyPeers
 	// A record without the traffic fields predates them (or was rewritten by
 	// an older process); there is no persisted value to recover, so start at
 	// zero and let the next merge re-establish the totals.
@@ -517,8 +524,8 @@ const (
 	lifetimeResetClients
 )
 
-func (lm *lifetimeMetrics) totalsLocked() [8]uint64 {
-	return [8]uint64{lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny, lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes}
+func (lm *lifetimeMetrics) totalsLocked() [9]uint64 {
+	return [9]uint64{lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny, lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes, lm.TLSOnlyPeers}
 }
 
 // writeMergedLocked serializes writers across provider processes and merges only
@@ -575,6 +582,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset lifetimeReset, lockTim
 			merged[i] = lm.committed[i]
 		}
 	}
+	merged[8] = max(merged[8], lm.committed[8])
 	// A record from an earlier traffic epoch is a writer behind us rather than
 	// the current era: keep what this process committed.
 	if staleTraffic {
@@ -592,7 +600,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset lifetimeReset, lockTim
 	resetTraffic := reset == lifetimeResetTraffic
 	for i := range merged {
 		// Untaken traffic cannot be split at a peer reset; keep it in the new epoch.
-		if i >= 6 && resetTraffic {
+		if (i == 6 || i == 7) && resetTraffic {
 			continue
 		}
 		if local[i] >= lm.committed[i] {
@@ -681,6 +689,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset lifetimeReset, lockTim
 		lm.MovedSince, lm.MovedSinceApprox = movedSince, movedApprox
 		lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
 		lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = merged[4], merged[5], merged[6], merged[7]
+		lm.TLSOnlyPeers = merged[8]
 		lm.committed, lm.trafficEpoch = merged, diskEpoch
 		lm.UniqueClients, lm.clientsCommitted, lm.ClientsSince = clients, clients, clientsSince
 		lm.clientsEpoch = clientEpoch
@@ -704,6 +713,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset lifetimeReset, lockTim
 		ProxiesRecov:     merged[4],
 		ProxiesLost:      merged[5],
 		BillableBytes:    merged[6],
+		TLSOnlyPeers:     merged[8],
 		MovedBytes:       &movedBytes,
 		TrafficEpoch:     &trafficEpoch,
 		SavedAt:          savedAt.Format(time.RFC3339Nano),
@@ -733,6 +743,7 @@ func (lm *lifetimeMetrics) writeMergedLockedTimeout(reset lifetimeReset, lockTim
 	lm.MovedSince, lm.MovedSinceApprox = movedSince, movedApprox
 	lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = merged[0], merged[1], merged[2], merged[3]
 	lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = merged[4], merged[5], merged[6], merged[7]
+	lm.TLSOnlyPeers = merged[8]
 	lm.committed, lm.trafficEpoch = merged, diskEpoch
 	lm.UniqueClients, lm.clientsCommitted, lm.ClientsSince = clients, clients, clientsSince
 	lm.clientsEpoch = clientEpoch
@@ -760,6 +771,24 @@ func (lm *lifetimeMetrics) Snapshot() (pqe, clas, up, deny, recov, lost, bytes u
 	defer lm.mu.Unlock()
 	return lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny,
 		lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes
+}
+
+// AddTLSOnly adds reset-guarded peers served without end to end encryption.
+func (lm *lifetimeMetrics) AddTLSOnly(delta uint64) {
+	if delta == 0 {
+		return
+	}
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	lm.TLSOnlyPeers += delta
+	lm.dirty = true
+}
+
+// TLSOnlyTotal is the persisted count of TLS only peers.
+func (lm *lifetimeMetrics) TLSOnlyTotal() uint64 {
+	lm.mu.Lock()
+	defer lm.mu.Unlock()
+	return lm.TLSOnlyPeers
 }
 
 // AddMoved adds reset-guarded traffic deltas to the persistent total.
@@ -818,6 +847,10 @@ func (lm *lifetimeMetrics) syncTrafficEpoch() {
 					lm.dirty = true
 				}
 			}
+			if totals[8] < lm.committed[8] {
+				totals[8] = lm.committed[8]
+				lm.dirty = true
+			}
 			if staleTraffic {
 				totals[6], totals[7], epoch = lm.committed[6], lm.committed[7], lm.trafficEpoch
 				lm.dirty = true
@@ -834,6 +867,7 @@ func (lm *lifetimeMetrics) syncTrafficEpoch() {
 			}
 			lm.PQEOpens, lm.ClasOpens, lm.ContractsUp, lm.ContractsDeny = totals[0], totals[1], totals[2], totals[3]
 			lm.ProxiesRecov, lm.ProxiesLost, lm.BillableBytes, lm.MovedBytes = totals[4], totals[5], totals[6], totals[7]
+			lm.TLSOnlyPeers = totals[8]
 			lm.committed = totals
 			if epoch != lm.trafficEpoch {
 				lm.trafficEpoch = epoch
@@ -975,6 +1009,7 @@ func (lm *lifetimeMetrics) ResetClients(restart func() uint64) error {
 // same totals; a reset must be visible once the logging interval is due.
 type lifetimeLogState struct {
 	counters      [7]uint64
+	tlsOnly       uint64
 	trafficSince  time.Time
 	trafficApprox bool
 	epoch         uint64
@@ -982,7 +1017,7 @@ type lifetimeLogState struct {
 
 func (s lifetimeLogState) shouldLog(previous lifetimeLogState, due bool) bool {
 	reset := s.epoch != previous.epoch || !s.trafficSince.Equal(previous.trafficSince) || s.trafficApprox != previous.trafficApprox
-	return due && (reset || (s.counters != previous.counters && s.counters != [7]uint64{}))
+	return due && (reset || ((s.counters != previous.counters || s.tlsOnly != previous.tlsOnly) && (s.counters != [7]uint64{} || s.tlsOnly != 0)))
 }
 
 func (lm *lifetimeMetrics) trafficLogState() (time.Time, bool, uint64) {

@@ -31,6 +31,11 @@
 - **A closed SCTP association's timers let go of it.** The retransmit and ack timers hold the association as their observer, and the Go runtime can keep a stopped timer and everything it reaches. close now clears the observer, so a closed association is freed along with about 8 KB it kept.
 - **The diagnostics share archive redacts the host's public address.** Behind NAT the public address is not one of the network card addresses, and it stayed in the archive on the activate address log line and the extender health line. The observed addresses now join the interface addresses and get server-ip stand-ins; proxy addresses stay visible.
 - **`urnet-tools optimize` sets the open files limit on a system service.** Run as root, the installer compared the unit's `User=` with root, so the limit went into the user unit's drop-in that the system service does not read, and the restart reported that the service was not running. It now finds the unit owned by the invoking user, writes the drop-in under `/etc/systemd/system/urnetwork.service.d`, reloads systemd and restarts the system service.
+
+### Monitoring
+
+- **A "TLS only" count.** Peers served without end to end encryption, for example apps with post-quantum turned off, were in neither the post-quantum nor the classical count. The `[lifetime]` line now shows `tls-only=`, and `/metrics` has `urnet_peers_tls_only_total` and `urnet_lifetime_peers_tls_only_total`. It counts peers, not sessions, when a peer leaves.
+
 ### Changed
 
 - **A signed-in operator directory registers its client by itself.** A child of `provide --all-operators` whose directory holds a network sign-in that names no client, and no client history, no longer needs `--allow-client-registration` for its first start. A missing `.provider.key` beside client history, a sign-in that names a client, or no sign-in still refuses.
