@@ -168,12 +168,10 @@ func (m *topModel) nowPopupRows(width int) int {
 	if s.UniqueClients != nil {
 		rows += m.uniqueClientRows
 	}
+	rows += 2 // sessions and pressure
 	if m.showEncryption {
 		rows += len(encryptionPopupLines(s, width, m.theme.ASCII))
-	} else {
-		rows++ // sessions
 	}
-	rows++ // pressure
 	rows++ // restart row, always reserved
 	if _, text, ok := s.whyRow(); ok {
 		rows += len(wrapText(text, width, 2, m.theme.ASCII))
