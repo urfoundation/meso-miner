@@ -509,6 +509,21 @@ func SavedProxyUnreached() int {
 	return len(savedUnreached)
 }
 
+// proxyConnectEvents and proxyDisconnectEvents count every proxy connection and
+// disconnection since process start, without the direct slot. Display only: the
+// heartbeat transitions start at the first heartbeat and see one state per tick,
+// so they miss the startup connections and a drop that recovers inside a tick.
+// Protected by proxyHealthMu.
+var proxyConnectEvents, proxyDisconnectEvents int
+
+// ProxyConnectionEvents returns the proxy connections and disconnections since
+// process start.
+func ProxyConnectionEvents() (connections, disconnections int) {
+	proxyHealthMu.Lock()
+	defer proxyHealthMu.Unlock()
+	return proxyConnectEvents, proxyDisconnectEvents
+}
+
 // markProxyUp records that the proxy's platform transport is live.
 func markProxyUp(index int) {
 	proxyHealthMu.Lock()
@@ -517,6 +532,9 @@ func markProxyUp(index int) {
 		proxyVitalsTransition(h, nil)
 		defer proxyVitalsTransition(nil, h)
 		delete(savedUnreached, h.key)
+		if !h.currentlyUp && h.key != "direct" {
+			proxyConnectEvents++
+		}
 		h.currentlyUp = true
 		h.everUp = true
 		h.connecting = false
@@ -568,6 +586,9 @@ func markProxyDown(index int) {
 		proxyVitalsTransition(h, nil)
 		defer proxyVitalsTransition(nil, h)
 		if h.currentlyUp {
+			if h.key != "direct" {
+				proxyDisconnectEvents++
+			}
 			h.downSince = time.Now()
 		}
 		h.currentlyUp = false
@@ -1601,6 +1622,7 @@ func ResetProxyHealthForTesting() {
 	proxyRetiredBandwidth = nil
 	proxyUsageRetiredByKey = map[string]ProxyUsageCounters{}
 	savedUnreached = nil
+	proxyConnectEvents, proxyDisconnectEvents = 0, 0
 	retiredSession = sessionUsage{}
 	retiredTraffic = ProxyBandwidthTraffic{}
 	proxyLifetimeRecovered = 0
