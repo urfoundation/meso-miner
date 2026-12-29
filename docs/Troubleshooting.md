@@ -236,7 +236,7 @@ We do not recommend `quiet` while you are troubleshooting. It hides lines that c
 
 ## Proxies are missing or earn nothing
 
-Run `urnet-tools proxy doctor`. It reads the state files and says why proxies are missing or earn nothing. The first line is the verdict. The next line says what to do. It changes nothing in the provider.
+Run `urnet-tools proxy doctor`. It reads the state files and says why proxies are missing or earn nothing. The first line is the verdict. The next line says what to do. It changes no setting and stops no proxy.
 
 - In a terminal, the doctor may ask the platform about idle proxies. It saves those answers for 6 hours.
 - Use `urnet-tools proxy doctor --json` for a script.
