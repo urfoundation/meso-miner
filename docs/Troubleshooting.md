@@ -240,7 +240,7 @@ Run `urnet-tools proxy doctor`. It reads the state files and says why proxies ar
 
 - In a terminal, the doctor may ask the platform about idle proxies. It saves those answers for 6 hours.
 - Use `urnet-tools proxy doctor --json` for a script.
-- For the full command reference, see [urnet-tools](urnet-tools-go.md#proxy-doctor-proxy-doctor).
+- For the full command reference, see [urnet-tools](urnet-tools-go#proxy-doctor-proxy-doctor).
 
 The `[health][backend]` warning when a proxy stops reaching the backend shows at both log levels. At `normal` it comes at most once every 5 minutes.
 
@@ -289,7 +289,7 @@ Adding and managing proxies is covered in [Adding Proxies](https://github.com/ur
 
 `[doh]secure DNS keeps failing` means that no DoH server responded for 5 names in a row, and plain DNS answered them. The network can read and change plain DNS. The provider keeps running.
 
-- Check that the host can reach port 443 of `1.1.1.1` or `9.9.9.9`.
+- Check that the host can reach port 443 of `1.1.1.1` or `9.9.9.10`.
 - Keep the backup servers on (`urnet-tools set dns-backup on`).
 - Name a server that works on your network with `urnet-tools set dns-servers <list>`.
 - Watch `urnet_doh_plain_dns_fallback_total` to see if it still rises.
