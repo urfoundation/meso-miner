@@ -40,6 +40,10 @@
 - **The diagnostics share archive redacts the host's public address.** Behind NAT the public address is not one of the network card addresses, and it stayed in the archive on the activate address log line and the extender health line. The observed addresses now join the interface addresses and get server-ip stand-ins; proxy addresses stay visible.
 - **`urnet-tools optimize` sets the open files limit on a system service.** Run as root, the installer compared the unit's `User=` with root, so the limit went into the user unit's drop-in that the system service does not read, and the restart reported that the service was not running. It now finds the unit owned by the invoking user, writes the drop-in under `/etc/systemd/system/urnetwork.service.d`, reloads systemd and restarts the system service.
 
+### Extender
+
+- **The log says when a carrier is lost or recovered.** At most one `[extender]` line per 5 minutes counts the losses and recoveries of tcp 443, udp 443, udp 4053, udp 53 and WebRTC. A window without a change writes nothing, and pending counts are written when the provider stops.
+
 ### Monitoring
 
 - **Encryption in status and top.** `urnet-tools status`, and the `N` popup of `top`, show post-quantum, classical and TLS only figures, now and all time. A figure the provider does not report reads `unknown`. `/metrics` adds the live `urnet_peers_tls_only` gauge.
