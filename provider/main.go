@@ -2531,6 +2531,9 @@ func runHealthHeartbeat(ctx context.Context, startTime time.Time, profile string
 		// learn whether it is on, which ports are up, what each address family
 		// is doing, and whom it is helping.
 		tlog("%s\n", formatExtenderHealthLine(globalExtenderManager.Reading(), time.Now()))
+		if line := globalHeldWhy.logLine(); line != "" {
+			tlog("%s\n", line)
+		}
 
 		// Message-pool heartbeat: one aggregated line per tick, written so an
 		// operator who has never read message_pool.go can act on it. See
@@ -3769,6 +3772,7 @@ func provide(opts docopt.Opts) {
 	cleanStaleSelfProxyLock()
 	startClientIdentityService(ctx)
 	go connect.HandleError(func() { runHealthHeartbeat(ctx, provideStartTime, os.Getenv("URNETWORK_PROFILE")) })
+	go connect.HandleError(func() { runHeldWhy(ctx, apiUrl) })
 	go connect.HandleError(func() { runJWTRefresher(ctx, apiUrl) })
 	go connect.HandleError(func() { runEarningWindows(ctx) })
 	startLifetimeCollector(ctx)
@@ -4778,6 +4782,7 @@ func provide(opts docopt.Opts) {
 						onOff(resolveH3Setting(globalControlState, currentProxyResolution())))
 				}
 				platformSettings.ClientLimitBackoff = clientLimitHoldWithContext(proxyCtx, clientId, time.Now(), jwtStoreKey(proxySettings))
+				globalHeldWhy.watch(proxyCtx, clientId.String(), jwtStoreKey(proxySettings), proxyIndex, platformSettings.ClientLimitBackoff, clientStrategy)
 				if proxySettings != nil {
 					connect.SetProxyClientLimitBackoff(proxySettings.Index, proxySettings.Key(), platformSettings.ClientLimitBackoff)
 				} else if isNative {
