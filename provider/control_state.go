@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -124,6 +125,7 @@ type controlState struct {
 	// order these, because the socket transaction can finish before the merge
 	// reads the queue.
 	serveGate sync.RWMutex
+	handoff   bool // protected by serveGate
 	// queueNoticeMu guards queueNotices, the queue files already reported to
 	// the log in this process.
 	queueNoticeMu sync.Mutex
@@ -268,6 +270,8 @@ var controlKeys = map[string]bool{
 	"tls_hello":                   true,
 	"dns_servers":                 true,
 	"dns_backup":                  true,
+	"connection_region":           true,
+	"connection_recovery":         true,
 	"oom_cap":                     true,
 	"proxy_target_family":         true,
 	"proxy_ipv6_probe":            true,
@@ -518,6 +522,10 @@ func loadControlState() (*controlState, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadControlStateFrom(path)
+}
+
+func loadControlStateFrom(path string) (*controlState, error) {
 	s := newControlState()
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -526,13 +534,16 @@ func loadControlState() (*controlState, error) {
 		}
 		return nil, err
 	}
-	if len(data) == 0 {
-		return s, nil
+	if len(data) == 0 || strings.TrimSpace(string(data)) == "null" {
+		return nil, fmt.Errorf("invalid provider_state.json")
 	}
 
 	// Try v2 envelope first (detected by "version" field).
 	var envelope controlStateEnvelope
 	if err := json.Unmarshal(data, &envelope); err == nil && envelope.Version > 0 {
+		if envelope.Values == nil {
+			return nil, fmt.Errorf("provider_state.json has no values map")
+		}
 		s.appliedClaims = envelope.AppliedClaims
 		s.superseded = envelope.Superseded
 		s.supersededKeys = envelope.SupersededKeys
