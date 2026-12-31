@@ -500,6 +500,7 @@ Which ClientHello the normal and resilient dialers present is a control key. It 
 
 - The first line is a warning, logged at most once in 10 minutes. `urnet_doh_plain_dns_fallback_total` counts every name it covers.
 - The second line is logged once per process.
+- `urnet-tools` commands print `dns_backup setting could not be read, falling back to the default: <error>` when the saved setting cannot be read. They use the default, `on`. Queued overrides still apply.
 - The `dns_servers` line gives counts only. The `[control] set dns_servers=` line and the command audit show the host of each DoH url and hide its path, because the path can carry an account id.
 
 ---
@@ -1724,6 +1725,7 @@ Goroutine and heap profiles taken on the way into a stall (see [Configuration](d
 | `provider <tag> is out, and this provider runs <build>` | A newer release exists and nothing installs it. The provider checks two minutes after start and every six hours. A container gets a note to pull a new image. A package manager gets a note to update with that tool. Set `URNETWORK_NO_RELEASE_CHECK=1` to stop the check. |
 | `[metrics] disabled by URNETWORK_METRICS` | The environment disables the Prometheus listener. |
 | `[metrics] enabling Prometheus /metrics on` | Startup is attempting to bind the environment-selected address or automatic setting. A following `[metrics] listener failed:` reports a bind failure. |
+| `[metrics] could not serve /metrics on Tailscale address <addr>: <error>` | The `/metrics` listener on the Tailscale address could not start. The reachability check does not follow redirects, so a redirect to a local address does not count as reachable. |
 
 ## 🔑 Stored Identities (`[identity]`, `[jwt-renew]`, `[proxy][identity]`)
 

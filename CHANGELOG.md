@@ -61,6 +61,9 @@
 
 - **The log says when a carrier is lost or recovered.** At most one `[extender]` line per 5 minutes counts the losses and recoveries of tcp 443, udp 443, udp 4053, udp 53 and WebRTC. A window without a change writes nothing, and pending counts are written when the provider stops.
 
+- **Gossip limits are filled in.** Each resource limit that the extender gossip mesh does not set takes its role default. Before, an unset limit was passed on as no limit. Each peer connection also has a memory cap.
+- **`urnet-tools extender setup` does not warn about your own UDP ports.** When your provider holds UDP 443 or UDP 4053, the setup does not report the port as busy. A user who is not root sees a line that says a process it cannot see may be the provider.
+
 ### Monitoring
 
 - **Menu rows can be clicked in `top`.** A click on a row steps it forward, the left arrow steps it back and a click outside the menu closes it. Before, any click closed the menu.
@@ -71,6 +74,7 @@
 
 ### Changed
 
+- **The control ping is off by default.** Idle proxies stop sending the control ping. The platform ignores it and keeps a client by its attached connection, so the ping only cost bytes. No setting in this release turns it on.
 - **The default DoH servers changed.** They are Cloudflare (`1.1.1.1`, `1.0.0.1`), Quad9 unfiltered (`9.9.9.10`) and DNS.SB (`185.222.222.222`, `45.11.45.11`). Google Public DNS, OpenDNS and the filtered Quad9 address are no longer defaults. You can still name them with `urnet-tools set dns-servers`.
 - **DoH prefers faster servers.** The provider keeps each server's response time in `~/.urnetwork/.doh_speeds`. A network change clears it. Slower servers are still asked at times.
 - **A refused DoH server no longer delays the next one** in the extender's DNS forwarder.
@@ -148,6 +152,9 @@
 
 ### Fixed
 
+- **A proxy with two auth keys keeps running.** When two auth keys supply the login of one proxy, `proxy.state` records both names. Removing one key no longer stops a proxy that the other key still serves. A removed account at the same address still stops.
+- **A closed session frees its capacity slot at once.** A session removed from the map kept its slot until its supervisor ran. A new connection could be refused at the limit while a slot was free.
+- **`urnet-tools optimize` never lowers a limit you set.** For a limit where more is better, it writes the largest of its target, the live value and your setting. It leaves a value out of its file when another sysctl file already sets at least its target.
 - **Adding proxies no longer turns H3 off.** A node that gains proxies while running goes back to the `h3` default, `direct` (or `on` with `URNETWORK_H3`). Before, it applied `off` until the next restart. `urnet-tools unset h3` on a direct-only node now gives `on`, the same as a restart.
 - **Failed extender probes no longer flood the log.** The first failure is written once. After that, at most one line in 5 minutes counts them by cause, such as `network unreachable`, `timeout` or `refused`, for all proxies together. Before, a provider with many proxies wrote hundreds of lines a minute.
 - **A large proxy pool no longer looks all dead.** A tile that holds many proxies shows live ones first. It shows `dead` only when all of its proxies are dead. The legend has the exact count of each state.

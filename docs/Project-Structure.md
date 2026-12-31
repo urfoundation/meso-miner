@@ -37,6 +37,8 @@ Everything the provider binary does that is not the shared network stack.
 - `internal/nicstat/` reads cumulative Linux network interface byte counters.
 - `internal/verdictfeed/` reads the signed backend-health feed (off by default).
 - `internal/promtext/`, `internal/durable*/` are small support packages for metrics checks and durable state.
+- `internal/releasesignature/` checks the `SHA256SUMS` list and its signature for a release. `urnet-tools update` uses it. See `docs/RELEASE_SIGNATURES.md`.
+- `portmap/` asks the home router to forward the extender's ports by PCP, NAT-PMP or UPnP IGD. The provider uses it from `provider/extender_portmap.go`.
 
 ## Network stack (repository root)
 
@@ -54,7 +56,6 @@ The Go files in the root directory are the shared engine. By prefix:
 | `message_pool*.go`, `memory_budget.go`, `sysmem_*.go`, `tuning.go`, `provider_share_limiter.go` | Memory use, auto-tuning and the optional pacing of provider returns |
 | `jwt.go`, `api*.go` | Platform API client and tokens |
 | `log_quiet.go`, `backend_health.go`, `provider/log_level.go` | The opt-in quiet log level and the backend health summary that replaces the hidden lines. |
-
 | `log*.go`, `metrics_*.go`, `trace.go` | Logging and Prometheus metrics, including the scrape cache and per-proxy series limit |
 
 Test files sit beside the code they test (`*_test.go`). A check that fails once and passes on a re-run is a flaky test. See [Known Flaky Tests](https://github.com/urfoundation/meso-miner/wiki/Known-Flaky-Tests) for the known ones and how to re-run one.

@@ -4,7 +4,167 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 
 **Fork Based On**: urnetwork/connect v3.23  
 **Repository**: github.com/urfoundation/meso-miner  
-**Latest published release**: v2026.12.21-1130309620-meso (see [release notes](releases/v2026.12.21-1130309620-meso.md))
+**Latest published release**: v2026.12.23-1132313400-meso (see [release notes](releases/v2026.12.23-1132313400-meso.md))
+
+## Control ping off by default (2026-12-30)
+
+**Purpose**: stop idle proxies from spending data on a keepalive that the platform ignores.
+
+**Files changed**: `transfer.go`. **Files added**: `transfer_control_ping_default_test.go`.
+
+**Behavior**:
+- `DefaultClientSettings().ControlPingTimeout` is 0. The client sends no control ping. The platform keeps a client by its attached connection.
+- No setting or environment variable turns it on in this tree.
+- This replaces item 39 below, which turned the ping on at 30 seconds.
+
+**How to Identify in New Upstream**: search for `ControlPingTimeout:` in `transfer.go` and check that the default is 0.
+
+---
+
+## Port mapping for the extender (router PCP, NAT-PMP and UPnP)
+
+**Purpose**: a provider behind a home or mobile router can be reached without a manual port forward.
+
+**Files added**: `portmap/` (`gateway.go`, `pcp.go`, `portmap.go`, `upnp.go`), `provider/extender_portmap.go`. **Files changed**: `provider/extender_role.go`, `provider/extender_activation.go`, `provider/bt_operators.go`, `provider/main.go`, `control_family.go`, `internal/urnettools/extender_status.go`, `go.mod`.
+
+**Behavior**:
+- The provider asks the gateway for TCP 443, UDP 443 and UDP 4053 by PCP, NAT-PMP or UPnP IGD.
+- A mapping is asked for each bound UDP carrier.
+- On by default. `URNETWORK_PORT_MAPPING=0` or `provide --no-port-mapping` turns it off.
+- `urnet-tools extender status` shows a `Port mapping` row.
+
+**How to Identify in New Upstream**: search for `portmap.` in `provider/extender_portmap.go` and for `pcpNonce` in `portmap/pcp.go`.
+
+---
+
+## Camouflage role without a borrowed-name list
+
+**Purpose**: the TCP camouflage role is in the tree. The splice needs a borrowed-name list that this build does not bundle.
+
+**Files added**: `net_extender_borrow.go`, `net_extender_borrow_manifest.go`, `net_extender_camouflage_capability.go`, `net_extender_camouflage_select.go`, `extender/extender_camouflage_role.go`, `fingerprint/`. **Files changed**: `net_extender_camouflage.go`, `extender/extender.go`, `extender/extender_camouflage.go`, `net_extender.go`, `provider/extender_camouflage.go`, `internal/urnettools/`.
+
+**Behavior**:
+- `extender-camouflage` is on by default. The splice is off.
+- `net_extender_borrow.go` says no borrowed list is bundled yet. No camouflage key is published, and the status reads `no_verified_target`.
+- A per-country borrow list is loaded from a manifest. Selection uses a packed name table without a copy per draw.
+
+**How to Identify in New Upstream**: search for `No borrowed list is bundled yet` and `ExtenderCamouflageDegradedNoVerifiedTarget`.
+
+---
+
+## Signed releases and SHA256SUMS
+
+**Purpose**: let `urnet-tools update` check what it installs when a release carries a signature.
+
+**Files added**: `internal/releasesignature/download.go`, `internal/releasesignature/verify.go`, `.github/scripts/release-sha256sums.sh`, `.github/scripts/refuse-signed-release.sh`, `internal/releasesignature/checkrelease/main.go`. **Files changed**: `internal/urnettools/update.go`, `internal/urnettools/restart_escalation.go`, `.github/workflows/release.yml`, `.github/workflows/build.yml`, `scripts/post-tag-check.sh`, `docs/RELEASE_SIGNATURES.md`.
+
+**Behavior**:
+- Releases carry `SHA256SUMS`.
+- `urnet-tools update` verifies the signature when one is present. A missing signature gives a warning.
+- The shell and PowerShell installers and the Docker update scripts do not check it.
+- An update does not move to an older version unless `--tag` names it.
+
+**How to Identify in New Upstream**: search for `releasesignature` and `SHA256SUMS`.
+
+---
+
+## System service install on Linux
+
+**Purpose**: let the provider bind TCP 443 without `sudo` after the install.
+
+**Files changed**: `scripts/Provider_Install_Linux.sh`, `scripts/Provider_Uninstall_Linux.sh`, `internal/urnettools/` (system service requests), `docs/Installation.md`, `scripts/test_installer_unit_backup_e2e.py`. **Files added**: `scripts/test_installer_system_service.py`.
+
+**Behavior**:
+- `install --system` runs the provider as a system unit, as the installing user, with `CAP_NET_BIND_SERVICE` only. It needs systemd and `sudo` at install time.
+- After the install, `start`, `stop`, `restart`, `auto-start`, `update` and `uninstall` run as the user. Each action uses its own request unit.
+- A failed setup puts back the user service and removes what it added.
+
+**How to Identify in New Upstream**: search for `Provider_Install_Linux.sh` and `--system`.
+
+---
+
+## Client identity recovery and account token expiry
+
+**Purpose**: keep a slot running when the platform removes its client, or when the account token expires.
+
+**Files added**: `provider/identity_recovery.go`, `provider/account_token.go`. **Files changed**: `provider/renewal_watcher.go`, `provider/client_jwt_store.go`, `provider/main.go`, `provider/control_socket.go`, `provider/node_snapshot.go`, `internal/urnettools/control_client.go`, `docker/scripts/provider_common.sh`, `docker/scripts/pelican_panel.sh`.
+
+**Behavior**:
+- Replacement pacing: 5 seconds between creates, 24 hours per slot, a refusal hold of 5 minutes that doubles to 1 hour, and a poll every 5 minutes (`identity_recovery.go` constants).
+- `URNETWORK_IDENTITY_SELF_HEAL=0` keeps replacement off at startup. Same-ID renewal still runs.
+- A slot whose account token expired parks. The provider exits with code 78 at start only when no slot of that start can run (`provider/account_token.go`).
+
+**How to Identify in New Upstream**: search for `recoverySlotCooldown` and `shmLogFatal(78` in `provider/account_token.go`.
+
+---
+
+## Top 200 fleet binding auto-signing
+
+**Purpose**: a chosen provider signs its Top 200 fleet binding without a command on the host.
+
+**Files added**: `provider/fleet_auto.go`, `fleetdevice/consent.go`, `fleetdevice/wallet_hash.go`, `fleetdevice/fleetauth/`. **Files changed**: `fleetdevice/api.go`, `fleetdevice/device.go`, `internal/urnettools/fleet_wallet.go`, `internal/urnettools/cobra.go`, `provider/main.go`, `provider/client_jwt_store.go`, `docs/Bittensor-Head-Tier.md`.
+
+**Behavior**:
+- Off switch: `provide --no-fleet-auto-sign` or `URNETWORK_FLEET_AUTO_SIGN=0`.
+- An optional payout wallet check is a salted hash in `fleet-binding/payout-wallet.json`, mode 0600. A link at that path is not followed.
+- `provider fleet leave` ends a binding. `provider fleet reset` accepts a changed coldkey or hotkey.
+
+**How to Identify in New Upstream**: search for `fleetAutoSignEnv` and `payout-wallet.json`.
+
+---
+
+## Send window peer limit and growth
+
+**Purpose**: a sender stays within the receive window that its peer advertises, after the peer reports out of order data.
+
+**Files changed**: `transfer.go`, `transfer_window.go`, `transfer_rtt.go`, `frame_protobuf.go`, `provider/control_socket.go`, `provider/metrics_provider.go`, `provider/metrics_window.go`. **Files added**: `transfer_window_growth.go`.
+
+**Behavior**:
+- `send-window-peer-limit` is on by default. The 30 second hold runs on the monotonic clock.
+- `send-window-growth` is off by default (beta). It needs a 4 MiB window and a host with 3000 MiB or more.
+
+**How to Identify in New Upstream**: search for `send_window_peer_limit` and `transfer_window_growth.go`.
+
+---
+
+## Optimize never lowers a limit
+
+**Purpose**: `urnet-tools optimize` must not undo a sysctl value that the operator set.
+
+**Files added**: `internal/urnettools/optimize_nolower.go`, `scripts/test_installer_never_lower.py`. **Files changed**: `internal/urnettools/extender_platform.go`, `internal/urnettools/legacy_cmds.go`, `scripts/Provider_Install_Linux.sh`.
+
+**Behavior**: for a "more is better" key, the written value is the largest of the target, the live value and the configured value. A key is left out of the provider's file when another sysctl file sets at least the target.
+
+**How to Identify in New Upstream**: search for `moreIsBetterSysctls`.
+
+---
+
+## Proxy auth key names kept per login
+
+**Purpose**: a proxy login that two auth keys supply must survive the removal of one key.
+
+**Files changed**: `provider/main.go`, `provider/proxy_config_store.go`, `provider/proxy_desired.go`, `provider/proxy_state.go`.
+
+**Behavior**: `proxy.state` records every auth key name that supplies the login in use, and drops a name when it no longer does. A removed account at the same address still stops the proxy.
+
+**How to Identify in New Upstream**: search for `proxy_desired.go` and the auth key names in `proxy_state.go`.
+
+---
+
+## Gossip resource limits
+
+**Purpose**: an unset limit must not mean no limit on the extender gossip node.
+
+**Files changed**: `gossip/node.go`, `gossip/node_gater.go`, `gossip/node_limits_test.go`.
+
+**Behavior**:
+- Each unset `NodeResourceLimits` field takes its role default. Zero and negative values count as unset.
+- A per-connection memory cap comes from `PeerMemoryByteCount`.
+- `NodeSettings.AllowedInboundPeers` restricts inbound peers by peer ID. Nil keeps the open default. The provider does not set it in this tree.
+
+**How to Identify in New Upstream**: search for `DefaultNodeResourceLimits` and `AllowedInboundPeers`.
+
+---
 
 ## Proxy doctor held-proxy tests (2026-12-30)
 
@@ -1447,6 +1607,7 @@ The TCP connect probe now performs a full SOCKS5 handshake (`0x05 0x01 0x00` gre
 **Change**:
 - `ControlPingTimeout` set to 30 seconds, enabling active keepalive pings on control-plane connections.
 - Previously disabled, this ensures the provider detects a dead control connection within 30 seconds rather than waiting for the next application-level message or TCP timeout.
+- **Superseded 2026-12-30**: the default is 0 again. See "Control ping off by default" at the top of this file.
 
 **Status**: ✅ Shipped in v3.23.0-fix.23.
 
