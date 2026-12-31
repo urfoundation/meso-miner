@@ -21,6 +21,16 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 
 ---
 
+## Every byte the extender moves is counted (2026-12-31)
+
+- `extender/extender_byte_count.go` counts bytes per service and carrier while they move, on client connections and on the connections the extender opens itself (`outbound`). The relay and carrier counters keep their meaning. Keep the two apart in a sync.
+- A tcp connection starts as `other` and moves to its service when the header is read. On the udp carriers the socket is counted, a stream gives its payload to its service, and the rest is `other`. The socket wrapper must keep the batch read and out-of-band methods, or quic-go bypasses the count.
+- `ConnectSettings.ConnWrapper` (`net.go`) wraps every connection the settings dial. The gossip role uses it to count the peers it dials (`provider/extender_discovery.go`).
+- `provider/extender_service_bytes.go` exports `urnet_extender_service_bytes_total` and `urnet_extender_all_bytes_total`. `extender_bytes_tally.json` keeps the lifetime figures in `services`.
+- No billable figure is derived from these bytes. The network credits contracts, which the extender cannot see.
+
+---
+
 ## Port mapping for the extender (router PCP, NAT-PMP and UPnP)
 
 **Purpose**: a provider behind a home or mobile router can be reached without a manual port forward.
