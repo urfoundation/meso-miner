@@ -18,6 +18,7 @@
 
 ### Security
 
+- The Docker login panic line is logged as `PANIC: [redacted]`. A panic value can hold credentials, so it is not written to the log or the failure log.
 - Root uninstall on Unix checks both removal paths before stopping the provider and keeps directory handles open so a changed link cannot redirect cleanup.
 - Root uninstall with `sudo` on macOS and FreeBSD accepts the state under `$HOME` of a stopped install. A symlinked `/usr/local` or `/opt` that only root can change is followed. A relative or unclean binary path is left in place with a warning and the rest is still removed.
 - Root uninstall on Unix removes a binary outside the provider's home only when it is a provider build. A process is found by its name, which any user can set.
@@ -60,6 +61,7 @@
 
 ### Extender
 
+- **The provider logs extender traffic every 15 minutes.** The line `[extender] traffic` shows the relayed bytes, the extender service bytes, the total and the received and sent split. These figures are not billable. The first line comes after the first period.
 - **The log says when a carrier is lost or recovered.** At most one `[extender]` line per 5 minutes counts the losses and recoveries of tcp 443, udp 443, udp 4053, udp 53 and WebRTC. A window without a change writes nothing, and pending counts are written when the provider stops.
 
 - **Gossip limits are filled in.** Each resource limit that the extender gossip mesh does not set takes its role default. Before, an unset limit was passed on as no limit. Each peer connection also has a memory cap.
@@ -153,6 +155,9 @@
 
 ### Fixed
 
+- **A panic no longer ends the provider.** A panic in a control command, a slot UDP loop or the sign-in renewal watcher is logged with its stack, and the provider keeps running. The renewal watcher starts again. A panic in a proxy probe is logged with its stack. The proxy keeps its last verdict, or `unknown`.
+- **A failed identity replacement releases its locks.** A panic during a replacement no longer keeps the create turn, the admission slot or the handoff lock.
+- **A verified visit is no longer counted as TLS only.** A restart could race the promotion of a new session epoch.
 - **A proxy with two auth keys keeps running.** When two auth keys supply the login of one proxy, `proxy.state` records both names. Removing one key no longer stops a proxy that the other key still serves. A removed account at the same address still stops.
 - **A closed session frees its capacity slot at once.** A session removed from the map kept its slot until its supervisor ran. A new connection could be refused at the limit while a slot was free.
 - **`urnet-tools optimize` never lowers a limit you set.** For a limit where more is better, it writes the largest of its target, the live value and your setting. It leaves a value out of its file when another sysctl file already sets at least its target.
