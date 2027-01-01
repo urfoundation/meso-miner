@@ -2493,6 +2493,8 @@ func (self *PlatformTransport) runH1(initialTimeout time.Duration) {
 		// read after the auth snapshot (transport_client_limit.go)
 		clientLimitResetGeneration := self.clientLimitResetGeneration()
 		clientId, _ := auth.ClientId()
+		// taken before the dial (runPlatformAuthWatch)
+		platformAuthRefusalChanged := self.clientStrategy.PlatformAuthPolicy().refusalChanged()
 
 		reconnect := NewReconnect(self.settings.ReconnectTimeout)
 		// the extender the winning dialer used, zero for a direct dial (K1).
@@ -2765,6 +2767,13 @@ func (self *PlatformTransport) runH1(initialTimeout time.Duration) {
 			}
 			startConnectionWorker(func() {
 				self.runConnectionWatch(handleCtx, kick, func(reason string) {
+					handleCancel()
+					ws.Close()
+				})
+			})
+
+			startConnectionWorker(func() {
+				self.runPlatformAuthWatch(handleCtx, platformAuthRefusalChanged, ws.UnderlyingConn(), func() {
 					handleCancel()
 					ws.Close()
 				})
@@ -3488,6 +3497,8 @@ func (self *PlatformTransport) runH3(
 		// read after the auth snapshot (transport_client_limit.go)
 		clientLimitResetGeneration := self.clientLimitResetGeneration()
 		clientId, _ := auth.ClientId()
+		// taken before the dial (runPlatformAuthWatch)
+		platformAuthRefusalChanged := self.clientStrategy.PlatformAuthPolicy().refusalChanged()
 
 		reconnect := NewReconnect(self.settings.ReconnectTimeout)
 
@@ -3940,6 +3951,12 @@ func (self *PlatformTransport) runH3(
 				self.runConnectionWatch(handleCtx, kick, func(reason string) {
 					handleCancel()
 					conn.CloseWithError(0, reason)
+				})
+			})
+			startConnectionWorker(func() {
+				self.runPlatformAuthWatch(handleCtx, platformAuthRefusalChanged, conn, func() {
+					handleCancel()
+					conn.CloseWithError(0, "platform auth")
 				})
 			})
 			// always use extenders may have turned on during admission or the
