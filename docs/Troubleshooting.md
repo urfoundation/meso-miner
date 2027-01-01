@@ -316,6 +316,10 @@ Docker bridges provide only IPv4 by default, so a container runs IPv4-only unles
 New connections present a Chrome TLS hello. A proxy, firewall or middlebox that mishandles a large hello can refuse it. Run `urnet-tools status` and read the `tls hello` row to see the mode in force. To return to Go's own hello without a restart, run `urnet-tools set tls-hello go`, or set `URNETWORK_TLS_HELLO=go` in the provider's environment. Open connections keep the hello they made, and new ones follow the change.
 
 
+### The platform server check fails
+
+`urnet-tools status` shows `platform-auth: ... FAILED` and the log has `[platform-auth] check failed`. With the `default` setting nothing is refused, and the provider works as before. With `on` the failed connections are refused. Run `urnet-tools set platform-auth default` to accept them again. The reason `unavailable` means that no proof came back, for example through a server front that ends TLS itself. The reasons `expired` and `not_yet_valid` usually mean that the host clock is wrong.
+
 ### Egress interface pin failures
 
 **Windows:** when an egress interface is selected, `connect: could not pin the socket's ipv6 traffic to the egress interface` means the IPv6 socket could not be pinned although the IPv4 option worked. The dial fails and does not fall back to an unpinned route. Check that the selected interface still exists and supports IPv6. The related `connect: could not read the socket family` error also fails the dial.
