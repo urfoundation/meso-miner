@@ -21,6 +21,29 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 
 ---
 
+## Platform post-quantum server check (2026-12-31)
+
+- Connections to the platform's api and connect hosts under `bringyour.com` and `ur.network` ask for a proof signed by a server key that the pinned ML-DSA-87 roots certified, bound to the TLS exporter (`platform_auth*.go`, `protocol/platform_auth.go`). It is added beside the WebPKI check.
+- The provider setting `platform_auth` is `default` (log only), `on` (refuse) or `off` (`provider/platform_auth.go`). `default` stays log only even when a later release string enables refusal in the library.
+- Keep the protocol format and the golden vectors compatible in a sync. The key-history and extender-directory signature checks are not in this tree. See `PLATFORM-AUTH.md`.
+
+---
+
+## Connection region, relay recovery and request retries (2026-12-31)
+
+- `connection_region` (`cn`, `ir`, `kz`, `ru`, off by default) looks up the platform's names over DoH only, with no plain DNS fallback (`provider/connection_region.go`). An unreadable value never reads as off.
+- `connection_recovery` (off by default) lets sign-in and API requests use an extender relay when the direct connection fails (`provider/connection_recovery.go`). Platform transports, proxy slots and the extender activation never use it.
+- Every retry of an API request reads its own copy of the body, and a DoH lookup leaves the cache lifetime when it ends.
+
+---
+
+## Root runs its own copy of urnet-tools (2026-12-31)
+
+- `/usr/local/bin/urnet-tools`, `urtop` and `urlogs` are launchers. Root runs `/usr/local/libexec/urnetwork/urnet-tools`, and the account runs the copy in its install directory (`internal/urnettools/root_tool_unix.go`).
+- A root update writes the account's files with the account's rights. See `docs/root-safety.md`.
+
+---
+
 ## Every byte the extender moves is counted (2026-12-31)
 
 - `extender/extender_byte_count.go` counts bytes per service and carrier while they move, on client connections and on the connections the extender opens itself (`outbound`). The relay and carrier counters keep their meaning. Keep the two apart in a sync.
@@ -328,6 +351,13 @@ This document tracks all modifications made to the upstream URNetwork v3.23 code
 - At start, the provider removes `extender_directory.json.<digits>.tmp` files that are at least one hour old and have no writer lock.
 
 **How to Identify in New Upstream**: search for `dropExpiredRetained`, `flowQueue` and `sweepExtenderDirectoryOrphans`.
+
+---
+
+## Diagnostics history and flow limits (2026-12-15)
+
+- The provider keeps 24 hours of vitals in append-only segment files (`provider/vitals.go`). `urnet-tools diag` is light by default, `--profile` takes the deep capture and `--share` writes a redacted archive. See `docs/Diagnostics.md`.
+- The per-source TCP and UDP flow limit is enforced when a new flow is admitted (`ip.go`). The least recently used flow of that source is retired.
 
 ---
 
