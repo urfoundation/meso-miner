@@ -18,6 +18,7 @@
 
 ### Security
 
+- Root's `urnet-tools` and `urnet-docker` no longer count as provider builds, so a process with the provider's name cannot make an update replace them.
 - The Docker login panic line is logged as `PANIC: [redacted]`. A panic value can hold credentials, so it is not written to the log or the failure log.
 - Root updates of a provider in another account's home use that account's rights for backup, install, rollback and recovery. Before, any account on the host could make a root update write a file into a system directory by running a process with a chosen path.
 - `urnet-tools` run as root no longer starts the account's provider binary as root to read its version.
