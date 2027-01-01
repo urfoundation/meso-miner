@@ -352,6 +352,12 @@
 - **Last-resort dial routes wait 3 seconds.** They start after the main routes, unless every main route fails first. On a network where a last-resort route already won, they start at once. A network change resets this.
 - **The provider log prints `avg_util=n/a` when no contract was acquired.** Before, it printed `avg_util=0%`, which read as zero use.
 
+### Late fixes
+
+- Settle accepted acknowledgements before closing a send sequence.
+- Keep a usable UDP socket open when a retried packet fails.
+- Return an error, not nothing, for a request whose deadline has just passed.
+
 ## [v2026.12.23-1132313400-meso] - 2026-12-23
 
 - The provider checks contract deadlines against measured platform time. Queue age still uses elapsed local time.
